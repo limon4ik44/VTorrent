@@ -1018,13 +1018,13 @@ static void addTorrentMagnet(const TorRes&t){
 }
 static RECT navSearchRect(const RECT&c){int m=P(28);return {c.right-m-P(260),P(14),c.right-m,P(54)};}
 static void drawGear(HDC d,RECT r,bool hv){
-  G::Graphics g(d);g.SetSmoothingMode(G::SmoothingModeAntiAlias);g.SetPixelOffsetMode(G::PixelOffsetModeHalf);float q=P(10)/10.f,cx=(r.left+r.right)/2.f,cy=(r.top+r.bottom)/2.f;
-  G::Color c=hv?T(0x161618,0xF2F2F3):T(0x6B6B73,0x9A9AA2);G::Pen p(c,1.8f*q);p.SetLineJoin(G::LineJoinRound);
-  G::PointF v[6];for(int k=0;k<6;k++){float a=(float)(k*3.14159265/3-3.14159265/2);v[k]=G::PointF(cx+10.f*q*cosf(a),cy+10.f*q*sinf(a));}
-  G::GraphicsPath h;const float t=0.22f;
-  for(int k=0;k<6;k++){G::PointF a=v[(k+5)%6],b=v[k],e=v[(k+1)%6];G::PointF in(b.X+(a.X-b.X)*t,b.Y+(a.Y-b.Y)*t),out(b.X+(e.X-b.X)*t,b.Y+(e.Y-b.Y)*t);
-    h.AddBezier(in,G::PointF(in.X+(b.X-in.X)*0.66f,in.Y+(b.Y-in.Y)*0.66f),G::PointF(out.X+(b.X-out.X)*0.66f,out.Y+(b.Y-out.Y)*0.66f),out);}
-  h.CloseFigure();g.DrawPath(&p,&h);g.DrawEllipse(&p,cx-3.4f*q,cy-3.4f*q,6.8f*q,6.8f*q);
+  G::Graphics g(d);g.SetSmoothingMode(G::SmoothingModeAntiAlias);g.SetPixelOffsetMode(G::PixelOffsetModeHalf);float q=P(100)/100.f,cx=(r.left+r.right)/2.f,cy=(r.top+r.bottom)/2.f;
+  G::Color c=hv?T(0x5E5E66,0xC4C4CA):T(0x808088,0x9C9CA2);
+  G::PointF v[24];const float off[4]={-19.f,-12.f,12.f,19.f},rad[4]={7.3f,9.8f,9.8f,7.3f};
+  for(int k=0;k<6;k++)for(int j=0;j<4;j++){float a=(-90.f+60.f*k+off[j])*3.14159265f/180;v[k*4+j]=G::PointF(cx+rad[j]*q*cosf(a),cy+rad[j]*q*sinf(a));}
+  G::SolidBrush body(c),white(G::Color(255,255,255,255)),blue(G::Color(255,10,108,214));G::Pen edge(c,2.f*q);edge.SetLineJoin(G::LineJoinRound);
+  g.FillPolygon(&body,v,24);g.DrawPolygon(&edge,v,24);
+  g.FillEllipse(&white,cx-4.6f*q,cy-4.6f*q,9.2f*q,9.2f*q);g.FillEllipse(&blue,cx-2.9f*q,cy-2.9f*q,5.8f*q,5.8f*q);
 }
 static double gNavX=-1;static int gNavW=0;static bool gNavMoving=false;
 static void drawNav(HDC d,RECT c){
@@ -1223,14 +1223,15 @@ static wstring updRepo(){string r=readFile(exeDir()+L"\\repo.txt");while(!r.empt
   if(r.find('/')==string::npos||r.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./")!=string::npos)return L"";return W(r);}
 static string sha256(const string&d){BCRYPT_ALG_HANDLE a=0;unsigned char h[32]={0};string o;if(BCryptOpenAlgorithmProvider(&a,BCRYPT_SHA256_ALGORITHM,0,0))return o;
   BCRYPT_HASH_HANDLE x=0;if(!BCryptCreateHash(a,&x,0,0,0,0,0)){if(!BCryptHashData(x,(PUCHAR)d.data(),(ULONG)d.size(),0)&&!BCryptFinishHash(x,h,32,0)){for(int i=0;i<32;i++){char b[3];snprintf(b,3,"%02x",h[i]);o+=b;}}BCryptDestroyHash(x);}BCryptCloseAlgorithmProvider(a,0);return o;}
-static void updCheck(){
-  wstring repo=updRepo();if(repo.empty())return;string b;if(!httpGet(L"https://api.github.com/repos/"+repo+L"/releases/latest",b))return;J j=jsonOf(b);
-  string tag=j["tag_name"].s;if(tag.size()<2||tag[0]!='v')return;int v=atoi(tag.c_str()+1);if(v<=APP_VERSION)return;
+static int updCheck(bool popup){
+  wstring repo=updRepo();if(repo.empty())return -1;string b;if(!httpGet(L"https://api.github.com/repos/"+repo+L"/releases/latest",b))return -1;J j=jsonOf(b);
+  string tag=j["tag_name"].s;if(tag.size()<2||tag[0]!='v')return -1;int v=atoi(tag.c_str()+1);if(v<=APP_VERSION)return 0;
   for(auto&a:j["assets"].a){if(a["name"].s!="VTorrentSetup.exe")continue;wstring u=W(a["browser_download_url"].s);string dg=a["digest"].s;
     if(u.rfind(L"https://github.com/"+repo+L"/",0)!=0||dg.rfind("sha256:",0)!=0)continue;
-    {std::lock_guard<std::mutex>l(gUpdMx);gUpdUrl=u;gUpdSha=dg.substr(7);}gUpdVer=v;PostMessageW(gWnd,WM_APP+30,0,0);}
+    {std::lock_guard<std::mutex>l(gUpdMx);gUpdUrl=u;gUpdSha=dg.substr(7);}gUpdVer=v;if(popup)PostMessageW(gWnd,WM_APP+30,0,0);return 1;}
+  return -1;
 }
-static void updLoop(){for(int i=0;i<8&&gRun;i++)Sleep(1000);while(gRun){updCheck();for(int i=0;i<6*3600&&gRun;i++)Sleep(1000);}}
+static void updLoop(){for(int i=0;i<8&&gRun;i++)Sleep(1000);while(gRun){updCheck(true);for(int i=0;i<6*3600&&gRun;i++)Sleep(1000);}}
 static void updInstall(){
   if(gUpdBusy.exchange(true))return;
   std::thread([]{wstring u;string sh;{std::lock_guard<std::mutex>l(gUpdMx);u=gUpdUrl;sh=gUpdSha;}string b;bool ok=false;
@@ -1239,12 +1240,37 @@ static void updInstall(){
         ok=(INT_PTR)ShellExecuteW(0,L"open",f.c_str(),arg.c_str(),0,SW_SHOWNORMAL)>32;}}
     gUpdBusy=false;PostMessageW(gWnd,ok?WM_APP+9:WM_APP+31,0,0);}).detach();
 }
+static wstring verName(int v){return v<2?wstring(L"1.0"):L"2."+std::to_wstring(v-2);}
+static std::atomic<int>gChk{0};static std::atomic<ULONGLONG>gChkAt{0};static double gChkHv=0;
+static void updManual(){
+  gChkAt=GetTickCount64();gChk=1;SetTimer(gWnd,18,15,0);
+  std::thread([]{ULONGLONG t=GetTickCount64();int r=updCheck(false);while(gRun&&GetTickCount64()-t<1100)Sleep(30);gChkAt=GetTickCount64();gChk=r==1?3:r==0?2:4;}).detach();
+}
+static void drawUpdPill(HDC d,RECT r){
+  int st=gChk;double el=(GetTickCount64()-gChkAt)/1000.0;bool hv=PtInRect(&r,gMouse);
+  if(st==4&&el<0.45){int dx=(int)(sin(el*42)*P(5)*(1-el/0.45));OffsetRect(&r,dx,0);}
+  auto mix=[](G::Color a,G::Color b,double k){return G::Color((BYTE)(a.GetR()+(b.GetR()-a.GetR())*k),(BYTE)(a.GetG()+(b.GetG()-a.GetG())*k),(BYTE)(a.GetB()+(b.GetB()-a.GetB())*k));};
+  double inv=st==3?std::min(1.0,el/0.25):0;
+  G::Color bg=mix(mix(T(0xFFFFFF,0x2C2C31),T(0xE4E4E7,0x39393F),gChkHv),T(0x161618,0xF2F2F3),inv),ink=mix(T(0x161618,0xF2F2F3),T(0xFFFFFF,0x111113),inv);
+  fill(d,r,10,bg,bg);
+  {G::Graphics g(d);g.SetSmoothingMode(G::SmoothingModeAntiAlias);G::Pen pen(ink,(G::REAL)(P(1)>1?P(1)*1.7:1.7));pen.SetStartCap(G::LineCapRound);pen.SetEndCap(G::LineCapRound);pen.SetLineJoin(G::LineJoinRound);
+    G::REAL cx=(r.left+r.right)/2.0f,cy=(G::REAL)((r.top+r.bottom)/2),q=(G::REAL)P(100)/100.0f;
+    if(st==2){double k=std::min(1.0,el/0.4);G::PointF a(cx-6*q,cy),b(cx-2*q,cy+4*q),e(cx+6*q,cy-4*q);double k1=std::min(1.0,k/0.4),k2=std::max(0.0,(k-0.4)/0.6);
+      g.DrawLine(&pen,a,G::PointF((G::REAL)(a.X+(b.X-a.X)*k1),(G::REAL)(a.Y+(b.Y-a.Y)*k1)));if(k2>0)g.DrawLine(&pen,b,G::PointF((G::REAL)(b.X+(e.X-b.X)*k2),(G::REAL)(b.Y+(e.Y-b.Y)*k2)));}
+    else if(st==3){G::REAL o=(G::REAL)(sin(el*5)*2*q);g.DrawLine(&pen,cx,cy-6*q+o,cx,cy+4*q+o);g.DrawLine(&pen,cx-4*q,cy+o,cx,cy+4*q+o);g.DrawLine(&pen,cx+4*q,cy+o,cx,cy+4*q+o);g.DrawLine(&pen,cx-5*q,cy+8*q,cx+5*q,cy+8*q);}
+    else if(st==4){g.DrawLine(&pen,cx-4*q,cy-4*q,cx+4*q,cy+4*q);g.DrawLine(&pen,cx+4*q,cy-4*q,cx-4*q,cy+4*q);}
+    else{G::REAL rot=(G::REAL)(st==1?fmod(el*420,360.0):gChkHv*90),rad=6*q;
+      for(int k=0;k<2;k++){G::REAL a0=rot+k*180+20;g.DrawArc(&pen,cx-rad,cy-rad,rad*2,rad*2,a0,125);
+        double an=(a0+125)*3.14159265/180;G::REAL ex=cx+rad*(G::REAL)cos(an),ey=cy+rad*(G::REAL)sin(an),tx=-(G::REAL)sin(an),ty=(G::REAL)cos(an),nx=(G::REAL)cos(an),ny=(G::REAL)sin(an),s=3*q;
+        g.DrawLine(&pen,ex,ey,ex-tx*s+nx*s*0.8f,ey-ty*s+ny*s*0.8f);g.DrawLine(&pen,ex,ey,ex-tx*s-nx*s*0.8f,ey-ty*s-ny*s*0.8f);}}}
+  gBtns.push_back({r,97,""});
+}
 static void drawModal(HDC d,const RECT&c){
   gBtns.clear();{G::Graphics g(d);G::SolidBrush dim(G::Color(175,0,0,0));g.FillRectangle(&dim,0,0,(int)c.right,(int)c.bottom);}
   std::vector<wstring>ln;if(gModal==1){wstring all=APP_NOTES;size_t p=0;while(p<all.size()){size_t e=all.find(L'\n',p);if(e==wstring::npos)e=all.size();if(e>p)ln.push_back(all.substr(p,e-p));p=e+1;}}
   int pad=P(26),bw=std::min((int)P(500),(int)c.right-P(40)),rowH=P(44);int bh=gModal==1?pad*2+P(40)+(int)ln.size()*rowH+P(52):pad*2+P(130);
   int bx=(c.right-bw)/2,by=std::max(P(20),(int)(c.bottom-bh)/2);RECT box={bx,by,bx+bw,by+bh};fill(d,box,16,T(0xFFFFFF,0x1A1A1D),T(0xFFFFFF,0x1A1A1D),T(0xE4E4E7,0x34343A));
-  wstring title=gModal==1?wstring(tr(L"What's new",L"Что нового")):wstring(tr(L"Version ",L"Доступна версия "))+std::to_wstring((int)gUpdVer)+tr(L" is available",L"");
+  wstring title=gModal==1?wstring(tr(L"What's new in ",L"Что нового в "))+verName(APP_VERSION):wstring(tr(L"Version ",L"Доступна версия "))+verName((int)gUpdVer)+tr(L" is available",L"");
   text(d,title,{bx+pad,by+pad,bx+bw-pad,by+pad+P(32)},fSec,FG,DT_LEFT);
   int y=by+pad+P(44);
   if(gModal==1){for(auto&s:ln){text(d,L"•",{bx+pad,y,bx+pad+P(14),y+P(20)},fSmall,DIM,DT_LEFT);RECT r={bx+pad+P(16),y,bx+bw-pad,y+rowH-P(4)};SelectObject(d,fSmall);SetTextColor(d,FG);DrawTextW(d,s.c_str(),-1,&r,DT_WORDBREAK|DT_NOPREFIX);y+=rowH;}
@@ -1256,7 +1282,7 @@ static bool gSkipToast=false,gToastFrame=false;static void drawToastLayer(HDC d,
 static void paint(HDC d,RECT c){
   gBtns.clear();
   if(gOffK>=0.999){SetBkMode(d,TRANSPARENT);drawOffline(d,c,1.0,GetTickCount64()/1000.0);return;}
-  POINT mouse=gMouse;if(!gAsk.empty()||!gInfoId.empty()||!gYtUrl.empty()||gPanel)gMouse={-1,-1};SetBkMode(d,TRANSPARENT);
+  POINT mouse=gMouse;if(!gAsk.empty()||!gInfoId.empty()||!gYtUrl.empty()||gPanel||gModal)gMouse={-1,-1};SetBkMode(d,TRANSPARENT);
   int w=c.right,m=P(28),top=P(144),h=P(100);
   flat(d,{-2,-2,w+2,c.bottom+2},0xFFFFFF,0x111113);
   std::vector<Item>v;{std::lock_guard<std::mutex>l(gMx);v=gItems;}
@@ -1359,10 +1385,10 @@ static void paint(HDC d,RECT c){
     gBtns.push_back({{r-P(48),P(474),r+P(4),P(506)},29,""});
     flat(d,{px,P(514),r,P(515)},0xE8E8EA,0x29292E);
     text(d,tr(L"YouTube subtitles",L"Субтитры YouTube"),{px,P(514),r,P(562)},fText,FG);
-    text(d,tr(L"Downloaded this month: ",L"Скачано за месяц: ")+human(gMonthBytes),{px,c.bottom-P(40),r,c.bottom-P(14)},fSmall,DIM);
+    {int st=gChk;wstring ft=st==1?wstring(tr(L"Checking for updates…",L"Проверяем обновления…")):st==2?wstring(tr(L"You have the latest version",L"У вас последняя версия")):st==3?tr(L"Available: version ",L"Доступна версия ")+verName((int)gUpdVer):st==4?wstring(tr(L"Could not check",L"Не удалось проверить")):tr(L"Downloaded this month: ",L"Скачано за месяц: ")+human(gMonthBytes);
+      text(d,ft,{px,c.bottom-P(51),r-P(42),c.bottom-P(19)},fSmall,DIM,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);drawUpdPill(d,{r-P(34),c.bottom-P(52),r,c.bottom-P(18)});}
     notifySwitch(d,{r-P(40),P(527),r,P(549)},gSubsK<0?(gSubs?1.0:0.0):gSubsK);
     gBtns.push_back({{r-P(48),P(522),r+P(4),P(554)},30,""});
-    flat(d,{px,P(562),r,P(563)},0xE8E8EA,0x29292E);
   }
   gMouse=mouse;
   if(!gInfoId.empty()){
@@ -2148,7 +2174,7 @@ static void openMenu(const string&gid,POINT pt,int rowY){
 static void click(POINT p){
   if(gOffK>0.5)return;
   if(gMenuOn){gMenuOn=false;SetTimer(gWnd,14,15,0);}
-  for(auto b:std::vector<Btn>(gBtns))if(PtInRect(&b.r,p)){
+  for(auto b:std::vector<Btn>(gBtns))if((!gModal||gPlayerOn||b.cmd==95||b.cmd==96)&&PtInRect(&b.r,p)){
         switch(b.cmd){
       case 1:addUrl();break;case 2:pickTorrent();break;
       case 3:{if(isYt(b.gid)){ytPause(b.gid);break;}if(isTor(b.gid)){string id=b.gid;{std::lock_guard<std::mutex>lp(gTorPendMx);gTorPend[id]={"paused",GetTickCount64()+4000};}{std::lock_guard<std::mutex>lm(gMx);for(auto&it:gItems)if(it.gid==id){it.status="paused";it.speed=0;}}InvalidateRect(gWnd,0,FALSE);run([id]{string r=torCmd("pause\t"+id);if(r.compare(0,2,"OK")){std::lock_guard<std::mutex>lp(gTorPendMx);gTorPend.erase(id);fail(tr(L"Could not pause: ",L"Не удалось поставить на паузу: ")+W(r));}});break;}setStatus(b.gid,"paused");string id=b.gid;
@@ -2173,7 +2199,8 @@ static void click(POINT p){
       case 22:changeZoom(-5);break;case 23:changeZoom(5);break;
       case 11:gRu=!gRu;saveLang();InvalidateRect(gEdit,0,TRUE);break;
       case 95:fadeLayer([]{gModal=0;});break;case 96:updInstall();InvalidateRect(gWnd,0,FALSE);break;
-      case 6:panel(true);break;case 8:panel(false);break;
+      case 97:if(gChk==3){panel(false);fadeLayer([]{gModal=2;});}else if(gChk!=1)updManual();break;
+      case 6:panel(true);SetTimer(gWnd,18,15,0);break;case 8:panel(false);break;
       case 7:ShellExecuteW(gWnd,L"open",gDir.c_str(),0,0,SW_SHOWNORMAL);break;
       case 9:gAutoTheme=false;savePrefs();toggleTheme();break;
       case 36:case 37:case 35:{int cur=gAutoTheme?1:gDark?2:0,to=b.cmd==36?0:b.cmd==35?1:2;if(cur==to)break;
@@ -2361,7 +2388,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_APP+11:{gOffOn=!gOnline;if(gOffOn)gOffStart=GetTickCount64();SetTimer(h,11,16,0);return 0;}
     case WM_APP+10:{wstring*t=(wstring*)l;msg(t->c_str());gToastOk=true;delete t;return 0;}
     case WM_APP+3:{wstring*t=(wstring*)l;msg(t->c_str());delete t;return 0;}
-    case WM_TIMER:if(w==17){KillTimer(h,17);wchar_t b[64];if(GetWindowTextW(gSearch,b,64)>=2)PostMessageW(h,WM_APP+17,0,0);return 0;}if(w==16){static ULONGLONG lt=0;ULONGLONG nw=GetTickCount64();double dt=lt&&nw-lt<100?(nw-lt)/1000.0:0.016;lt=nw;gDiscPosD+=(gDiscTarget-gDiscPosD)*(1-exp(-dt*15));if(fabs(gDiscTarget-gDiscPosD)<0.5){gDiscPosD=gDiscTarget;KillTimer(h,16);lt=0;}gDiscScroll=(int)floor(gDiscPosD+0.5);InvalidateRect(h,0,FALSE);UpdateWindow(h);return 0;}if(w==14){static ULONGLONG lt=0;ULONGLONG nw=GetTickCount64();double dt=lt&&nw-lt<200?(nw-lt)/1000.0:0.016;lt=nw;gMenuK+=(gMenuOn?1:-1)*dt/0.15;if(gMenuK>=1){gMenuK=1;if(gMenuOn){KillTimer(h,14);lt=0;}}if(gMenuK<=0){gMenuK=0;if(!gMenuOn){KillTimer(h,14);lt=0;}}gToastFrame=true;InvalidateRect(h,0,FALSE);UpdateWindow(h);return 0;}
+    case WM_TIMER:if(w==18){RECT c;GetClientRect(h,&c);int st=gChk;ULONGLONG el=GetTickCount64()-gChkAt;if((st==2||st==4)&&el>3000){gChk=0;st=0;}RECT cr;GetClientRect(h,&cr);RECT pr={P(278),cr.bottom-P(52),P(312),cr.bottom-P(18)};POINT mp;GetCursorPos(&mp);ScreenToClient(h,&mp);bool hv=gPanel&&PtInRect(&pr,mp);RECT ir={0,cr.bottom-P(55),P(339),cr.bottom};double was=gChkHv;gChkHv+=((hv?1.0:0.0)-gChkHv)*0.2;if(fabs(gChkHv-(hv?1.0:0.0))<0.02)gChkHv=hv?1.0:0.0;if(!gPanel){KillTimer(h,18);gChkHv=0;return 0;}if(st!=0||was!=gChkHv||el<3200)InvalidateRect(h,&ir,FALSE);return 0;}if(w==17){KillTimer(h,17);wchar_t b[64];if(GetWindowTextW(gSearch,b,64)>=2)PostMessageW(h,WM_APP+17,0,0);return 0;}if(w==16){static ULONGLONG lt=0;ULONGLONG nw=GetTickCount64();double dt=lt&&nw-lt<100?(nw-lt)/1000.0:0.016;lt=nw;gDiscPosD+=(gDiscTarget-gDiscPosD)*(1-exp(-dt*15));if(fabs(gDiscTarget-gDiscPosD)<0.5){gDiscPosD=gDiscTarget;KillTimer(h,16);lt=0;}gDiscScroll=(int)floor(gDiscPosD+0.5);InvalidateRect(h,0,FALSE);UpdateWindow(h);return 0;}if(w==14){static ULONGLONG lt=0;ULONGLONG nw=GetTickCount64();double dt=lt&&nw-lt<200?(nw-lt)/1000.0:0.016;lt=nw;gMenuK+=(gMenuOn?1:-1)*dt/0.15;if(gMenuK>=1){gMenuK=1;if(gMenuOn){KillTimer(h,14);lt=0;}}if(gMenuK<=0){gMenuK=0;if(!gMenuOn){KillTimer(h,14);lt=0;}}gToastFrame=true;InvalidateRect(h,0,FALSE);UpdateWindow(h);return 0;}
       if(w==15){wchar_t buf[2048]={0};GetWindowTextW(gEdit,buf,2048);wstring t=buf;while(!t.empty()&&iswspace(t.back()))t.pop_back();size_t a=0;while(a<t.size()&&iswspace(t[a]))a++;t=t.substr(a);
         bool same;{std::lock_guard<std::mutex>l(gHintMx);same=t==gHintFor;if(!same){gHintFor=t;gHint.clear();}}
         if(!same&&(t.compare(0,7,L"http://")==0||t.compare(0,8,L"https://")==0||t.compare(0,8,L"magnet:?")==0)){wstring u=t;probeAsync(u,[u](const wstring&r){std::lock_guard<std::mutex>l(gHintMx);if(gHintFor==u)gHint=r;});}
@@ -2409,6 +2436,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_COMMAND:if((HWND)l==gEdit)InvalidateRect(h,0,FALSE);if((HWND)l==gSearch&&HIWORD(w)==EN_CHANGE)InvalidateRect(h,0,FALSE);return 0;
     case WM_LBUTTONDOWN:{if(gPlayerOn){POINT p={GET_X_LPARAM(l),GET_Y_LPARAM(l)};RECT cr;GetClientRect(h,&cr);RECT sr=playSeekRect(cr),vr=playVolRect(cr);sr.top-=P(6);sr.bottom+=P(6);
       if(PtInRect(&sr,p)){gSeekDrag=true;SetCapture(h);playerSeek((long long)((double)(p.x-sr.left)/(sr.right-sr.left)*gDurMs));}else if(PtInRect(&vr,p)){gVolDrag=true;SetCapture(h);playerSetVol((float)(p.x-vr.left)/(vr.right-vr.left));}return 0;}
+      if(gModal)return 0;
       if(onField(l)){SetFocus(gEdit);return 0;}
       {RECT cr0;GetClientRect(h,&cr0);RECT sr0=navSearchRect(cr0);POINT q0={GET_X_LPARAM(l),GET_Y_LPARAM(l)};if(PtInRect(&sr0,q0)&&gInfoId.empty()&&gYtUrl.empty()&&gAsk.empty()&&!gPanel){SetFocus(gSearch);return 0;}}
       POINT p={GET_X_LPARAM(l),GET_Y_LPARAM(l)};RECT cr;GetClientRect(h,&cr);int top=P(144),rh=P(100),bot=cr.bottom-P(58);
@@ -2417,7 +2445,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
         int idx=(p.y-top+gScroll)/rh;size_t cnt;{std::lock_guard<std::mutex>lm(gMx);cnt=gItems.size();}
         if(!onBtn&&!gMenuOn&&idx>=0&&idx<(int)cnt){gDragIdx=idx;gDragP=p;SetCapture(h);}}
       return 0;}
-    case WM_RBUTTONUP:{if(onField(l)){SetFocus(gEdit);SendMessageW(gEdit,WM_PASTE,0,0);return 0;}
+    case WM_RBUTTONUP:{if(gModal&&!gPlayerOn)return 0;if(onField(l)){SetFocus(gEdit);SendMessageW(gEdit,WM_PASTE,0,0);return 0;}
       POINT p={GET_X_LPARAM(l),GET_Y_LPARAM(l)};RECT cr;GetClientRect(h,&cr);int top=P(144),rh=P(100),bot=cr.bottom-P(58);
       if(gMenuOn){gMenuOn=false;SetTimer(h,14,15,0);}
       if(gInfoId.empty()&&gYtUrl.empty()&&gAsk.empty()&&!gPanel&&!gPlayerOn&&gOffK<0.1&&p.y>=top&&p.y<bot){
@@ -2430,7 +2458,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
       if(gTyping){int rr=0;RECT cr;GetClientRect(h,&cr);rr=P(312);RECT bx=limitBox(rr);POINT pt={GET_X_LPARAM(l),GET_Y_LPARAM(l)};
         if(PtInRect(&bx,pt))return 0;commitLimit();}
       click({GET_X_LPARAM(l),GET_Y_LPARAM(l)});InvalidateRect(h,0,FALSE);return 0;
-    case WM_MOUSEWHEEL:if(gMenuOn){gMenuOn=false;SetTimer(h,14,15,0);}
+    case WM_MOUSEWHEEL:if(gModal&&!gPlayerOn)return 0;if(gMenuOn){gMenuOn=false;SetTimer(h,14,15,0);}
       if(gPage!=1&&gInfoId.empty()&&gYtUrl.empty()&&gAsk.empty()&&!gPanel&&!gPlayerOn){if(fabs(gDiscPosD-gDiscScroll)>2)gDiscPosD=gDiscScroll;gDiscTarget-=GET_WHEEL_DELTA_WPARAM(w)/1.5;if(gDiscTarget<0)gDiscTarget=0;if(gDiscTarget>gDiscMax)gDiscTarget=gDiscMax;runScroll();return 0;}
       if(!gInfoId.empty()){if(fabs(gInfoPosD-gInfoScroll)>2)gInfoPosD=gInfoScroll;gInfoTarget-=GET_WHEEL_DELTA_WPARAM(w)/1.5;if(gInfoTarget<0)gInfoTarget=0;if(gInfoTarget>gInfoMax)gInfoTarget=gInfoMax;runScroll();return 0;}gScroll-=GET_WHEEL_DELTA_WPARAM(w)/2;InvalidateRect(h,0,FALSE);return 0;
     case WM_DROPFILES:{HDROP dr=(HDROP)w;UINT n=DragQueryFileW(dr,0xFFFFFFFF,0,0);for(UINT i=0;i<n;i++){wchar_t f[MAX_PATH];if(DragQueryFileW(dr,i,f,MAX_PATH)){wstring s=f;if(s.size()>8&&!_wcsicmp(s.c_str()+s.size()-8,L".torrent"))addTorrent(f);}}DragFinish(dr);return 0;}
