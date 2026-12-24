@@ -1188,7 +1188,7 @@ static void drawDiscover(HDC d,RECT c){
   const wchar_t*cats[3]={tr(L"Movies",L"Фильмы"),tr(L"Games",L"Игры"),tr(L"Series",L"Сериалы")};
   if(gHomeCat>=0){
     int cat=gHomeCat;drawBack(d,m,y0,81,tr(L"Back",L"Назад"));
-    text(d,cats[cat],{m+P(110),y0,c.right-m,y0+P(38)},fSec,FG,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
+    text(d,cats[cat],{m+P(110),y0,c.right-m,y0+P(38)},fSec,FG,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
     loadHome(cat);std::vector<Card>cards;int st;{std::lock_guard<std::mutex>l(gDiscMx);cards=gHome[cat];st=gHomeState[cat];}
     if(st==3)drawCenterMsg(d,c,y0+P(40),tr(L"Could not load the list. Check your internet or VPN.",L"Не удалось загрузить список. Проверьте интернет или VPN."),true);
     else if(cards.empty())drawCenterMsg(d,c,y0+P(40),tr(L"Loading…",L"Загрузка…"),false);

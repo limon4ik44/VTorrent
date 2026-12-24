@@ -11,7 +11,13 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y nsis && pip install ziglang
       - run: echo "$GITHUB_REPOSITORY" > repo.txt
-      - run: VER=$((GITHUB_RUN_NUMBER+1)) bash build.sh
-      - run: gh release create "v$((GITHUB_RUN_NUMBER+1))" VTorrentSetup.exe --title "VTorrent" --notes-file notes.txt
+      - run: bash build.sh
+      - run: |
+          V="v$(cat version.txt)"
+          if gh release view "$V" >/dev/null 2>&1; then
+            gh release upload "$V" VTorrentSetup.exe --clobber
+          else
+            gh release create "$V" VTorrentSetup.exe --title "VTorrent" --notes-file notes.txt
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
