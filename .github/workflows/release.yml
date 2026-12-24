@@ -1,0 +1,17 @@
+name: release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y nsis && pip install ziglang
+      - run: echo "$GITHUB_REPOSITORY" > repo.txt
+      - run: VER=$((GITHUB_RUN_NUMBER+1)) bash build.sh
+      - run: gh release create "v$((GITHUB_RUN_NUMBER+1))" VTorrentSetup.exe --title "VTorrent $((GITHUB_RUN_NUMBER+1))" --notes-file notes.txt
+        env:
+          GH_TOKEN: ${{ github.token }}

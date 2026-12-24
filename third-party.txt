@@ -1,0 +1,6 @@
+Third-party components
+
+aria2 1.37.0 (GPLv2): https://github.com/aria2/aria2
+yt-dlp (Unlicense): https://github.com/yt-dlp/yt-dlp
+FFmpeg (LGPL build by BtbN): https://github.com/BtbN/FFmpeg-Builds , source: https://ffmpeg.org
+QuickJS-ng (MIT): https://github.com/quickjs-ng/quickjs

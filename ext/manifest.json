@@ -1,0 +1,33 @@
+{
+ "manifest_version": 3,
+ "name": "VTorrent",
+ "version": "1.0",
+ "description": "Отправляет загрузки в VTorrent",
+ "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuwKRZFEdGqv997oGVXq1tm3e7a6Ya4SCmpx5Rmmx1no8xasT12fSCViE543BYhl0a7bmzHyoQwBfLfKqMst6gCfbNNlIfUbwZjZTghAV5Sd9Q+Jc02EojC8O8SE9XEO4NePOGtGKFqrImgOY7F/B9FBJrvo8snVOPkCfr98kdMNmwZe8T0pmW0RgaJtFueMqyI+U6y4ErEhPspMmKbQg2cRX111o9X7s78TXhavUXUMCXzm5MI2UQWhyPjL8SWWHvwz/1T0Xq80Un1nTh3p8/Rm04SDpfbf2p4y5jWpSuy/zySpb9JWEoAvXaJBWoUH6L8GjKqqboJXEaGjq7ArswwIDAQAB",
+ "permissions": [
+  "downloads",
+  "nativeMessaging",
+  "contextMenus",
+  "storage"
+ ],
+ "icons": {"16": "icon16.png", "48": "icon48.png", "128": "icon128.png"},
+ "background": {
+  "service_worker": "background.js"
+ },
+ "action": {
+  "default_title": "VTorrent: перехват загрузок",
+  "default_icon": {"16": "icon16.png", "48": "icon48.png"}
+ },
+ "content_scripts": [
+  {
+   "matches": [
+    "http://*/*",
+    "https://*/*"
+   ],
+   "js": [
+    "content.js"
+   ],
+   "run_at": "document_idle"
+  }
+ ]
+}

@@ -1,0 +1,5 @@
+*.res
+build_info.h
+Loader.exe
+inner.exe
+VTorrentSetup.*

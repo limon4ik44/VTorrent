@@ -1,0 +1,9 @@
+{
+ "name": "com.vtorrent.host",
+ "description": "VTorrent",
+ "path": "VTorrent.exe",
+ "type": "stdio",
+ "allowed_origins": [
+  "chrome-extension://hfnolenndplpejjdefnnhgmfiebblafh/"
+ ]
+}
