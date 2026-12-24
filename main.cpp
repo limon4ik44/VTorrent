@@ -464,6 +464,15 @@ static void addLink(const wstring&s){
     else fail(tr(L"Failed. Use an http, https, ftp or magnet link.",L"Не получилось. Нужна ссылка http, https, ftp или magnet."));});
 }
 static void openYt(const string&url);
+static bool isDownloadLink(const wstring&t){
+  if(!_wcsnicmp(t.c_str(),L"magnet:",7)||!_wcsnicmp(t.c_str(),L"ftp://",6)||isYoutubeUrl(t))return true;
+  size_t h=t.find(L"://");if(h==wstring::npos)return false;wstring u=t.substr(0,t.find_first_of(L"?#"));
+  size_t p=u.find(L'/',h+3);if(p==wstring::npos)return false;size_t sl=u.find_last_of(L'/'),dot=u.find_last_of(L'.');if(dot==wstring::npos||dot<sl)return false;
+  wstring e=u.substr(dot+1);for(auto&c:e)c=(wchar_t)towlower(c);
+  static const wchar_t*ext[]={L"torrent",L"zip",L"rar",L"7z",L"tar",L"gz",L"xz",L"bz2",L"zst",L"iso",L"img",L"exe",L"msi",L"msix",L"apk",L"dmg",L"pkg",L"deb",L"rpm",L"appimage",L"jar",L"bin",L"mp4",L"mkv",L"avi",L"mov",L"webm",L"wmv",L"flv",L"m4v",L"ts",L"mp3",L"flac",L"wav",L"aac",L"ogg",L"m4a",L"opus",L"pdf",L"epub",L"fb2",L"djvu",L"doc",L"docx",L"xls",L"xlsx",L"ppt",L"pptx",L"csv",L"psd"};
+  for(auto x:ext)if(e==x)return true;
+  return false;
+}
 static void addUrl(){
   wchar_t b[8192];GetWindowTextW(gEdit,b,8192);wstring s=b;
   size_t a=s.find_first_not_of(L" \t\""),z=s.find_last_not_of(L" \t\"");if(a==wstring::npos)return;s=s.substr(a,z-a+1);
@@ -2399,7 +2408,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
           wstring t;if(IsClipboardFormatAvailable(CF_UNICODETEXT)&&OpenClipboard(h)){if(HANDLE hd=GetClipboardData(CF_UNICODETEXT)){if(auto*pw=(const wchar_t*)GlobalLock(hd)){t=pw;GlobalUnlock(hd);}}CloseClipboard();}
           size_t a=t.find_first_not_of(L" \t\r\n\""),z=t.find_last_not_of(L" \t\r\n\"");t=a==wstring::npos?L"":t.substr(a,z-a+1);
           bool link=t.size()>8&&t.size()<3000&&t.find_first_of(L"\r\n")==wstring::npos&&(!_wcsnicmp(t.c_str(),L"magnet:",7)||!_wcsnicmp(t.c_str(),L"http://",7)||!_wcsnicmp(t.c_str(),L"https://",8)||!_wcsnicmp(t.c_str(),L"ftp://",6));
-          if(link&&t!=gClipDone){gClip=t;{std::lock_guard<std::mutex>lh(gHintMx);gClipInfo.clear();}probeAsync(t,[t](const wstring&r){std::lock_guard<std::mutex>lh(gHintMx);gClipInfo=r;});gClipOn=true;SetTimer(h,8,15,0);}}}return 0;}
+          if(link&&t!=gClipDone&&isDownloadLink(t)){gClip=t;{std::lock_guard<std::mutex>lh(gHintMx);gClipInfo.clear();}probeAsync(t,[t](const wstring&r){std::lock_guard<std::mutex>lh(gHintMx);gClipInfo=r;});gClipOn=true;SetTimer(h,8,15,0);}}}return 0;}
       if(w==10){if(!IsWindowVisible(h))trayTipUpdate();return 0;}
       if(w==11){static ULONGLONG lt=0;ULONGLONG nw=GetTickCount64();double dt=lt&&nw-lt<200?(nw-lt)/1000.0:0.016;lt=nw;gOffK+=(gOffOn?1:-1)*dt/0.5;
         if(gOffK>1)gOffK=1;if(gOffK<=0){gOffK=0;if(!gOffOn){KillTimer(h,11);lt=0;}}
