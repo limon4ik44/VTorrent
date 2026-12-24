@@ -147,7 +147,7 @@ static bool startEngine(){
 
 struct Item{string gid,status,name,err,note,path,dir;std::vector<string>files;std::vector<long long>flen;bool bt=false;long long total=0,done=0,speed=0;};
 static std::vector<Item> gItems;static std::mutex gMx;static std::atomic<bool>gRun{true};
-static HWND gWnd,gEdit;static float S=1,gDpi=1;static int gScroll=0;static HFONT fTitle,fText,fSmall,fSec;
+static HWND gWnd,gEdit;static float S=1,gDpi=1;static int gScroll=0;static HFONT fTitle,fText,fSmall,fSec,fNav;
 static int P(int v){return (int)(v*S);}
 static std::set<string>gHidden;
 static wstring torDir(){return gData+L"\\torrents\\";}
@@ -508,9 +508,10 @@ static void applyTheme(){
 static void saveTheme(){HANDLE f=CreateFileW((gData+L"\\theme.txt").c_str(),GENERIC_WRITE,0,0,CREATE_ALWAYS,0,0);if(f==INVALID_HANDLE_VALUE)return;DWORD n;WriteFile(f,gDark?"1":"0",1,&n,0);CloseHandle(f);}
 static bool gAutoTheme=false;
 static bool sysDark(){DWORD v=1,n=sizeof v;if(RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"AppsUseLightTheme",RRF_RT_REG_DWORD,0,&v,&n)!=0)return false;return v==0;}
-static void savePrefs(){writeFile(gData+L"\\autotheme.txt",gAutoTheme?"1":"0");writeFile(gData+L"\\zoom.txt",std::to_string(gZoom));writeFile(gData+L"\\limit.txt",std::to_string(gLimit));writeFile(gData+L"\\notify.txt",gNotify?"1":"0");writeFile(gData+L"\\subs.txt",gSubs?"1":"0");}
+static bool gActors=true;
+static void savePrefs(){writeFile(gData+L"\\actors.txt",gActors?"1":"0");writeFile(gData+L"\\autotheme.txt",gAutoTheme?"1":"0");writeFile(gData+L"\\zoom.txt",std::to_string(gZoom));writeFile(gData+L"\\limit.txt",std::to_string(gLimit));writeFile(gData+L"\\notify.txt",gNotify?"1":"0");writeFile(gData+L"\\subs.txt",gSubs?"1":"0");}
 static void saveLang(){writeFile(gData+L"\\lang.txt",gRu?"ru":"en");}
-static void loadSettings(){loadDir();gZoom=atoi(readFile(gData+L"\\zoom.txt").c_str());if(gZoom>110)gZoom=110;if(gZoom<80)gZoom=100;gLimit=atoi(readFile(gData+L"\\limit.txt").c_str());if(gLimit<0||gLimit>1000)gLimit=0;gNotify=readFile(gData+L"\\notify.txt")!="0";gSubs=readFile(gData+L"\\subs.txt")=="1";gAutoTheme=readFile(gData+L"\\autotheme.txt")=="1";{HKEY k;gAuto=false;if(RegOpenKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",0,KEY_READ,&k)==0){gAuto=RegQueryValueExW(k,L"VTorrent",0,0,0,0)==0;RegCloseKey(k);}}gRu=readFile(gData+L"\\lang.txt")=="ru";HANDLE f=CreateFileW((gData+L"\\theme.txt").c_str(),GENERIC_READ,FILE_SHARE_READ,0,OPEN_EXISTING,0,0);if(f==INVALID_HANDLE_VALUE)return;char c=0;DWORD n=0;ReadFile(f,&c,1,&n,0);CloseHandle(f);if(n)gDark=c=='1';if(gAutoTheme)gDark=sysDark();}
+static void loadSettings(){loadDir();gZoom=atoi(readFile(gData+L"\\zoom.txt").c_str());if(gZoom>110)gZoom=110;if(gZoom<80)gZoom=100;gLimit=atoi(readFile(gData+L"\\limit.txt").c_str());if(gLimit<0||gLimit>1000)gLimit=0;gNotify=readFile(gData+L"\\notify.txt")!="0";gSubs=readFile(gData+L"\\subs.txt")=="1";gActors=readFile(gData+L"\\actors.txt")!="0";gAutoTheme=readFile(gData+L"\\autotheme.txt")=="1";{HKEY k;gAuto=false;if(RegOpenKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",0,KEY_READ,&k)==0){gAuto=RegQueryValueExW(k,L"VTorrent",0,0,0,0)==0;RegCloseKey(k);}}gRu=readFile(gData+L"\\lang.txt")=="ru";HANDLE f=CreateFileW((gData+L"\\theme.txt").c_str(),GENERIC_READ,FILE_SHARE_READ,0,OPEN_EXISTING,0,0);if(f==INVALID_HANDLE_VALUE)return;char c=0;DWORD n=0;ReadFile(f,&c,1,&n,0);CloseHandle(f);if(n)gDark=c=='1';if(gAutoTheme)gDark=sysDark();}
 namespace G=Gdiplus;
 struct Btn{RECT r;int cmd;string gid;};static std::vector<Btn>gBtns;static POINT gMouse={-1,-1};
 static G::Color T(int l,int d){int v=gDark?d:l;return G::Color(255,(v>>16)&255,(v>>8)&255,v&255);}
@@ -540,8 +541,11 @@ static void notifySwitch(HDC d,RECT sw,double k){
   int kx=sw.left+P(3)+(int)((sw.right-sw.left-P(22))*k+0.5);fill(d,{kx,sw.top+P(3),kx+P(16),sw.top+P(19)},8,knob,knob);
 }
 static bool gTyping=false,gCaret=true,gFresh=false;static wstring gBuf;
-static RECT limitBox(int r){return {r-P(112),P(309),r,P(343)};}
-static double gNotifyK=-1,gAutoK=-1,gSubsK=-1;static std::map<string,ULONGLONG>gBorn;static string gAsk;static int gAskTop=0;static double gAskA=1;
+static int setPitch(){RECT c;GetClientRect(gWnd,&c);int v=(int)((c.bottom/S-254)/7);return v<30?30:v>44?44:v;}
+static int setY(int row,int off){return P(198+row*setPitch()+off);}
+static int setMid(int row,int h){return setY(row,(setPitch()-h)/2);}
+static RECT limitBox(int r){return {r-P(112),setMid(1,28),r,setMid(1,28)+P(28)};}
+static double gNotifyK=-1,gAutoK=-1,gSubsK=-1,gActorsK=-1;static std::map<string,ULONGLONG>gBorn;static string gAsk;static int gAskTop=0;static double gAskA=1;
 static void fieldText(HDC d,int x,int y,int right,const wchar_t*t,bool hint){
   SelectObject(d,fText);SetBkMode(d,TRANSPARENT);SetTextColor(d,hint?DIM:FG);
   const wchar_t*s=hint?tr(L"Paste link or magnet",L"Вставьте ссылку или magnet"):t;
@@ -604,7 +608,7 @@ static void themeSeg(HDC d,RECT seg,double pos,double e,bool d0,bool d1){
   for(int k=0;k<3;k++){double w=1-fabs(pos-k);if(w<0)w=0;int ic=mixi(dim,sel,w);int cx=seg.left+P(2)+k*cw2+cw2/2,cy=(seg.top+seg.bottom)/2;
     int bgc=w>0.5?pill:track;themeIcon(d,k==0?0:k==1?1:2,cx,cy,RGB((ic>>16)&255,(ic>>8)&255,ic&255),col(bgc));}
 }
-static RECT segRect(const RECT&c){int r=P(312);int cw2=P(38);return {r-3*cw2-P(4),P(90),r,P(118)};}
+static RECT segRect(const RECT&c){int r=P(312);int cw2=P(38);return {r-3*cw2-P(4),P(70),r,P(98)};}
 static bool isArchive(const string&p){size_t d=p.find_last_of('.');if(d==string::npos)return false;string e=p.substr(d);for(auto&c:e)c=(char)tolower(c);return e==".zip"||e==".7z"||e==".rar"||e==".tar"||e==".gz"||e==".tgz"||e==".bz2"||e==".xz";}
 
 static bool isVideoPath(const string&p){size_t d=p.find_last_of('.');if(d==string::npos)return false;string e=p.substr(d+1);for(auto&c:e)c=(char)tolower(c);
@@ -983,6 +987,14 @@ static void followCheck(){
     {std::lock_guard<std::mutex>l(gFolMx);for(auto&g:gFollow)if(g.title==f.title){g.s=S;g.e=E;}followSave();}}
 }
 static void followLoop(){followLoad();for(int i=0;i<20&&gRun;i++)Sleep(1000);while(gRun){followCheck();for(int i=0;i<1800&&gRun&&!gFolKick;i++)Sleep(1000);gFolKick=false;}}
+static bool wrongKind(const wstring&name,int kind){
+  if(kind==3)return false;wstring l=name;for(auto&ch:l)ch=towlower(ch);
+  bool episode=l.find(L"season")!=wstring::npos||l.find(L"сезон")!=wstring::npos||l.find(L"серии")!=wstring::npos;
+  for(size_t i=0;i+3<l.size()&&!episode;i++)if(l[i]==L's'&&iswdigit(l[i+1])&&iswdigit(l[i+2])&&(i==0||!iswalnum(l[i-1]))&&(l[i+3]==L'e'||!iswalnum(l[i+3])))episode=true;
+  if(kind==1){if(episode)return true;for(auto k:{L"1080p",L"720p",L"2160p",L"480p",L"bdrip",L"bdremux",L"web-dl",L"webrip",L"hdrip",L"dvdrip",L"hdtv",L"bluray",L"x264",L"x265",L"h264",L"h.264",L"hevc",L"xvid",L".mkv",L".mp4",L".avi"})if(l.find(k)!=wstring::npos)return true;return false;}
+  for(auto k:{L"repack",L"fitgirl",L"portable",L"[p]",L"[dodi",L"-codex",L"[gog]"})if(l.find(k)!=wstring::npos)return true;
+  return kind==0&&episode;
+}
 static void loadTors(wstring name,int kind,wstring suffix){
   {std::lock_guard<std::mutex>l(gDiscMx);gTors.clear();gTorState=1;gDiscScroll=0;gDiscTarget=0;}
   bool ru=gRu;
@@ -993,8 +1005,9 @@ static void loadTors(wstring name,int kind,wstring suffix){
     {wstring base=q.substr(0,q.size()-suffix.size());run(q);if(ru){run(q+L" rus");run(q+L" dub");rutorSearch(q,out,seen);if(!out.empty())ok=true;}
       if(out.empty()&&!suffix.empty()){int sn=0,ep=0;swscanf(suffix.c_str(),L" S%dE%d",&sn,&ep);if(!ep)swscanf(suffix.c_str(),L" S%d",&sn);
         run(base+L" season "+std::to_wstring(sn));if(ep)run(base+L" "+std::to_wstring(sn)+L"x"+(ep<10?L"0":L"")+std::to_wstring(ep));if(ru)run(base+L" сезон "+std::to_wstring(sn));}}
+    out.erase(std::remove_if(out.begin(),out.end(),[kind](const TorRes&t){return wrongKind(t.name,kind);}),out.end());
     std::stable_sort(out.begin(),out.end(),[ru](const TorRes&a,const TorRes&b){bool pa=ruLike(a.name)==ru,pb=ruLike(b.name)==ru;if(pa!=pb)return pa;return a.seeds>b.seeds;});if(out.size()>40)out.resize(40);
-    {std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name){gTors=out;gTorState=ok?2:3;}}PostMessageW(gWnd,WM_APP+16,0,0);}).detach();
+    {std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name&&gDet.kind==kind){gTors=out;gTorState=ok?2:3;}}PostMessageW(gWnd,WM_APP+16,0,0);}).detach();
 }
 static wstring epSuffix(){if(!gSeason)return L"";wchar_t b[24];if(gEp)swprintf(b,24,L" S%02dE%02d",gSeason,gEp);else swprintf(b,24,L" S%02d",gSeason);return b;}
 static void openCard(const Card&c){
@@ -1010,16 +1023,16 @@ static void openCard(const Card&c){
         wstring t=W(nm),lt=t;for(auto&ch:lt)ch=towlower(ch);if(lt.compare(0,lq.size(),lq)!=0)continue;if(t==name)continue;
         Card c;c.title=t;c.kind=(qid.find("tvSeries")!=string::npos||qid.find("tvMiniSeries")!=string::npos)?2:0;c.id=id;c.sub=kindSub(c.kind,W(it["y"].s));wstring u=W(it["i"]["imageUrl"].s);if(u.empty())continue;size_t q=u.find(L"._V1_");if(q!=wstring::npos)u=u.substr(0,q)+L"._V1_UX340_.jpg";c.img=u;o.push_back({atoi(it["y"].s.c_str()),c});if(o.size()>=8)break;}
       if(o.empty())return;std::stable_sort(o.begin(),o.end(),[](auto&a,auto&b){return a.first<b.first;});std::vector<Card>v;for(auto&x:o)v.push_back(x.second);
-      {std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name)gFran=v;}PostMessageW(gWnd,WM_APP+16,0,0);
-      for(size_t i=0;i<v.size();i++){double r;wstring rs;fetchRatings(v[i].id,r,rs);if(r>0){std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title!=name)return;if(i<gFran.size()&&gFran[i].id==v[i].id){gFran[i].rating=r;}PostMessageW(gWnd,WM_APP+16,0,0);}}}).detach();}
+      {std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name&&gDet.kind==kd)gFran=v;}PostMessageW(gWnd,WM_APP+16,0,0);
+      for(size_t i=0;i<v.size();i++){double r;wstring rs;fetchRatings(v[i].id,r,rs);if(r>0){std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title!=name||gDet.kind!=kd)return;if(i<gFran.size()&&gFran[i].id==v[i].id){gFran[i].rating=r;}PostMessageW(gWnd,WM_APP+16,0,0);}}}).detach();}
   if(c.kind!=1&&c.id.compare(0,2,"tt")==0){string id=c.id;wstring name=c.title;int kd=c.kind;std::thread([id,name,kd]{string b;if(!httpGet(L"https://api.imdbapi.dev/titles/"+W(id),b))return;J j=jsonOf(b);string g=j["genres"].a.empty()?"":j["genres"].a[0].s;if(g.empty())return;
       if(!httpGet(wstring(L"https://api.imdbapi.dev/titles?types=")+(kd==0?L"MOVIE":L"TV_SERIES")+L"&genres="+W(g)+L"&sortBy=SORT_BY_POPULARITY&sortOrder=ASC&minVoteCount=20000",b))return;J k=jsonOf(b);std::vector<Card>o;
       for(auto&it:k["titles"].a){if(it["id"].s==id)continue;string nm=it["primaryTitle"].s;if(nm.empty()||it["primaryImage"]["url"].s.empty())continue;Card c;c.title=W(nm);c.kind=kd;c.id=it["id"].s;c.sub=kindSub(kd,W(it["startYear"].s));c.rating=atof(it["rating"]["aggregateRating"].s.c_str());wstring u=W(it["primaryImage"]["url"].s);size_t p=u.find(L"._V1_");if(p!=wstring::npos)u=u.substr(0,p)+L"._V1_UX340_.jpg";c.img=u;o.push_back(c);if(o.size()>=8)break;}
-      {std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name)gSimilar=o;}PostMessageW(gWnd,WM_APP+16,0,0);}).detach();}
-  if(!c.id.empty()&&c.id.compare(0,2,"tt")==0&&(c.rt.empty())){string id=c.id;wstring name=c.title;std::thread([id,name]{double r;wstring rs;fetchRatings(id,r,rs);if(r>0||!rs.empty()){{std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name){if(r>0)gDet.rating=r;gDet.rt=rs;}}PostMessageW(gWnd,WM_APP+16,0,0);}}).detach();}
+      {std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name&&gDet.kind==kd)gSimilar=o;}PostMessageW(gWnd,WM_APP+16,0,0);}).detach();}
+  if(!c.id.empty()&&c.id.compare(0,2,"tt")==0&&(c.rt.empty())){string id=c.id;wstring name=c.title;int kk=c.kind;std::thread([id,name,kk]{double r;wstring rs;fetchRatings(id,r,rs);if(r>0||!rs.empty()){{std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name&&gDet.kind==kk){if(r>0)gDet.rating=r;gDet.rt=rs;}}PostMessageW(gWnd,WM_APP+16,0,0);}}).detach();}
   if(c.kind==2){wstring name=c.title;std::thread([name]{string b;if(httpGet(L"https://api.tvmaze.com/singlesearch/shows?embed=episodes&q="+urlEncW(name),b)){J j=jsonOf(b);std::vector<int>cnt;
       for(auto&e:j["_embedded"]["episodes"].a){int sn=atoi(e["season"].s.c_str());if(sn<=0||sn>60)continue;if((int)cnt.size()<=sn)cnt.resize(sn+1,0);cnt[sn]++;}
-      std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name)gSeasonCnt=cnt;}PostMessageW(gWnd,WM_APP+16,0,0);}).detach();}
+      std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name&&gDet.kind==2)gSeasonCnt=cnt;}PostMessageW(gWnd,WM_APP+16,0,0);}).detach();}
 }
 static void addTorrentMagnet(const TorRes&t){
   string enc;for(unsigned char ch:U(t.name)){if(isalnum(ch)||ch=='-'||ch=='_'||ch=='.')enc+=(char)ch;else{char x[8];snprintf(x,8,"%%%02X",ch);enc+=x;}}
@@ -1027,25 +1040,23 @@ static void addTorrentMagnet(const TorRes&t){
 }
 static RECT navSearchRect(const RECT&c){int m=P(28);return {c.right-m-P(260),P(14),c.right-m,P(54)};}
 static void drawGear(HDC d,RECT r,bool hv){
-  G::Graphics g(d);g.SetSmoothingMode(G::SmoothingModeAntiAlias);g.SetPixelOffsetMode(G::PixelOffsetModeHalf);float q=P(100)/100.f,cx=(r.left+r.right)/2.f,cy=(r.top+r.bottom)/2.f;
-  G::Color c=hv?T(0x5E5E66,0xC4C4CA):T(0x808088,0x9C9CA2);
-  G::PointF v[24];const float off[4]={-19.f,-12.f,12.f,19.f},rad[4]={7.3f,9.8f,9.8f,7.3f};
-  for(int k=0;k<6;k++)for(int j=0;j<4;j++){float a=(-90.f+60.f*k+off[j])*3.14159265f/180;v[k*4+j]=G::PointF(cx+rad[j]*q*cosf(a),cy+rad[j]*q*sinf(a));}
-  G::SolidBrush body(c),white(G::Color(255,255,255,255)),blue(G::Color(255,10,108,214));G::Pen edge(c,2.f*q);edge.SetLineJoin(G::LineJoinRound);
-  g.FillPolygon(&body,v,24);g.DrawPolygon(&edge,v,24);
-  g.FillEllipse(&white,cx-4.6f*q,cy-4.6f*q,9.2f*q,9.2f*q);g.FillEllipse(&blue,cx-2.9f*q,cy-2.9f*q,5.8f*q,5.8f*q);
+  G::Graphics g(d);g.SetSmoothingMode(G::SmoothingModeAntiAlias);float q=P(100)/100.f,cx=(r.left+r.right)/2.f,cy=(r.top+r.bottom)/2.f;
+  G::Color c=hv?T(0x161618,0xF2F2F3):T(0x76767E,0x8C8C94);G::Pen p(c,1.6f*q);p.SetLineJoin(G::LineJoinRound);
+  G::PointF v[32];const float off[4]={-15.f,-9.f,9.f,15.f},rad[4]={6.8f,9.2f,9.2f,6.8f};
+  for(int k=0;k<8;k++)for(int j=0;j<4;j++){float a=(45.f*k+off[j])*3.14159265f/180;v[k*4+j]=G::PointF(cx+rad[j]*q*cosf(a),cy+rad[j]*q*sinf(a));}
+  g.DrawPolygon(&p,v,32);g.DrawEllipse(&p,cx-3*q,cy-3*q,6*q,6*q);
 }
 static double gNavX=-1;static int gNavW=0;static bool gNavMoving=false;
 static void drawNav(HDC d,RECT c){
   int m=P(28);RECT gr={m,P(18),m+P(36),P(54)};bool hv=PtInRect(&gr,gMouse);
   if(hv){G::Color bg=T(0xEFEFF1,0x24242A);fill(d,gr,10,bg,bg);}
   drawGear(d,gr,hv);gBtns.push_back({gr,6,""});
-  int x=m+P(52);SelectObject(d,fText);
+  int x=m+P(52);SelectObject(d,fNav);
   const wchar_t*tabs[2]={tr(L"Home",L"Главная"),tr(L"Downloads",L"Загрузки")};int cmds[2]={70,71};double tx=-1;int tw=0;
   for(int k=0;k<2;k++){SIZE sz;GetTextExtentPoint32W(d,tabs[k],lstrlenW(tabs[k]),&sz);RECT r={x-P(10),P(14),x+sz.cx+P(10),P(58)};bool act=(k==0&&(gPage==0||gPage==2))||(k==1&&gPage==1);if(k==0&&gPage==2)act=false;
-    bool h2=PtInRect(&r,gMouse);text(d,tabs[k],{x,P(20),x+sz.cx+P(4),P(52)},fText,act||h2?FG:DIM,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
+    bool h2=PtInRect(&r,gMouse);text(d,tabs[k],{x,P(20),x+sz.cx+P(4),P(52)},fNav,act||h2?FG:DIM,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
     if(act){tx=x;tw=sz.cx;}
-    gBtns.push_back({r,cmds[k],""});x+=sz.cx+P(36);}
+    gBtns.push_back({r,cmds[k],""});x+=sz.cx+P(30);}
   if(!gNavMoving&&tx>=0){gNavX=tx;gNavW=tw;}
   if((!gNavMoving&&tx>=0)||(gNavMoving&&gNavX>=0))flat(d,{(int)(gNavX+0.5),P(54),(int)(gNavX+0.5)+gNavW,P(56)},0x161618,0xF2F2F3,1);
   RECT sr=navSearchRect(c);bool focus=gSearch&&GetFocus()==gSearch;
@@ -1109,6 +1120,7 @@ static void blitRound(HDC d,const std::shared_ptr<G::Bitmap>&bm,int x,int y,int 
   BLENDFUNCTION f={AC_SRC_OVER,0,255,AC_SRC_ALPHA};AlphaBlend(d,x,y,w,h,q->second.dc,0,0,w,h,f);}
 static wstring subOf(const Card&c){wstring r=c.sub;if(c.rating>0){wchar_t b[16];swprintf(b,16,L"%.1f",c.rating);r+=wstring(L"  ·  ★ ")+b;}if(!c.rt.empty())r+=L"  ·  RT "+c.rt;return r;}
 static bool suspiciousTor(const TorRes&t,int kind){wstring l=t.name;for(auto&ch:l)ch=towlower(ch);for(auto k:{L".exe",L".scr",L".msi",L".bat",L".apk",L"keygen",L"activator",L"codec",L"installer"})if(l.find(k)!=wstring::npos&&!(kind==1&&wstring(k)==L".exe"))return true;if(kind!=1&&t.size>0&&t.size<30LL*1024*1024)return true;return false;}
+static std::vector<Card>shownRes(){std::vector<Card>v;for(auto&x:gRes)if(gActors||x.kind!=3)v.push_back(x);return v;}
 static void drawCard(HDC d,RECT r,const Card&cd,int cmd,const string&gid){
   int ph=(r.right-r.left)*3/2;RECT pr={r.left,r.top,r.right,r.top+ph};bool hv=PtInRect(&pr,gMouse)||PtInRect(&r,gMouse);
   auto bm=roundPoster(cd.img,pr.right-pr.left,ph,P(12));
@@ -1186,7 +1198,7 @@ static void drawDiscover(HDC d,RECT c){
     return;
   }
   if(gPage==2){
-    std::vector<Card>res;int busy;wstring q;bool asked;{std::lock_guard<std::mutex>l(gDiscMx);res=gRes;busy=gResBusy;q=gQuery;asked=gResAsked;}
+    std::vector<Card>res;int busy;wstring q;bool asked;{std::lock_guard<std::mutex>l(gDiscMx);res=shownRes();busy=gResBusy;q=gQuery;asked=gResAsked;}
     if(!asked){drawCenterMsg(d,c,y0,tr(L"Type a title and press Enter",L"Введите название и нажмите Enter"),false);return;}
     text(d,wstring(tr(L"Results for ",L"Результаты: "))+L"“"+q+L"”",{m,y0,c.right-m,y0+P(34)},fText,FG,DT_LEFT|DT_END_ELLIPSIS|DT_SINGLELINE);
     if(res.empty()){if(busy>0)drawCenterMsg(d,c,y0+P(20),tr(L"Searching…",L"Ищем…"),false);else{
@@ -1353,19 +1365,20 @@ static void paint(HDC d,RECT c){
     flat(d,{x-2,-2,x+P(340),c.bottom+2},0xF5F5F6,0x1A1A1D);flat(d,{x+P(340)-1,0,x+P(340),c.bottom},0xE8E8EA,0x29292E);
     text(d,tr(L"Settings",L"Настройки"),{px,P(18),r,P(54)},fTitle,FG);
     iconBtn(d,{r-P(32),P(20),r,P(52)},12,8,"");
-    text(d,tr(L"Theme",L"Тема"),{px,P(76),r,P(132)},fText,FG);
+    text(d,tr(L"Theme",L"Тема"),{px,P(62),r,P(106)},fText,FG);
     {int sel=gAutoTheme?1:gDark?2:0;RECT seg=segRect(c);themeSeg(d,seg,sel,1,gDark,gDark);int cw2=(seg.right-seg.left-P(4))/3;int cmds[3]={36,35,37};
       for(int k=0;k<3;k++){RECT cell={seg.left+P(2)+k*cw2,seg.top+P(2),seg.left+P(2)+(k+1)*cw2,seg.bottom-P(2)};gBtns.push_back({cell,cmds[k],""});}}
-    flat(d,{px,P(132),r,P(133)},0xE8E8EA,0x29292E);
-    text(d,tr(L"Download folder",L"Папка загрузок"),{px,P(146),r,P(172)},fText,FG);
-    text(d,gDir,{px,P(172),r,P(194)},fSmall,DIM);
-    button(d,{px,P(204),px+P(76),P(230)},tr(L"Change",L"Изменить"),10,2);
-    button(d,{px+P(92),P(204),px+P(162),P(230)},tr(L"Open",L"Открыть"),7,2);
-    flat(d,{px,P(242),r,P(243)},0xE8E8EA,0x29292E);
-    text(d,tr(L"Language",L"Язык"),{px,P(242),r,P(298)},fText,FG);
-    button(d,{r-P(100),P(256),r,P(284)},tr(L"English",L"Русский"),11,0);
-    flat(d,{px,P(298),r,P(299)},0xE8E8EA,0x29292E);
-    text(d,tr(L"Speed limit",L"Лимит скорости"),{px,P(298),r,P(354)},fText,FG);
+    auto sep=[&](int y){flat(d,{px,y,r,y+P(1)},0xE8E8EA,0x29292E);};
+    auto row=[&](int i,const wchar_t*label){sep(setY(i,0));text(d,label,{px,setY(i,0),r-P(120),setY(i+1,0)},fText,FG);};
+    auto sw=[&](int i,double k,int cmd){notifySwitch(d,{r-P(40),setMid(i,22),r,setMid(i,22)+P(22)},k);gBtns.push_back({{r-P(48),setMid(i,30),r+P(4),setMid(i,30)+P(30)},cmd,""});};
+    sep(P(108));
+    text(d,tr(L"Download folder",L"Папка загрузок"),{px,P(114),r,P(138)},fText,FG);
+    text(d,gDir,{px,P(138),r,P(158)},fSmall,DIM);
+    button(d,{px,P(162),px+P(76),P(188)},tr(L"Change",L"Изменить"),10,2);
+    button(d,{px+P(92),P(162),px+P(162),P(188)},tr(L"Open",L"Открыть"),7,2);
+    row(0,tr(L"Language",L"Язык"));
+    button(d,{r-P(100),setMid(0,28),r,setMid(0,28)+P(28)},tr(L"English",L"Русский"),11,0);
+    row(1,tr(L"Speed limit",L"Лимит скорости"));
     {RECT bx=limitBox(r);bool hot=PtInRect(&bx,gMouse);
       fill(d,bx,10,T(0xFFFFFF,0x111113),T(0xFFFFFF,0x111113),gTyping?T(0x161618,0xF2F2F3):hot?T(0xC4C4CA,0x4A4A52):T(0xE4E4E7,0x2E2E33));
       const wchar_t*unit=tr(L"MB/s",L"МБ/с");SelectObject(d,fSmall);SIZE us;GetTextExtentPoint32W(d,unit,lstrlenW(unit),&us);
@@ -1377,27 +1390,18 @@ static void paint(HDC d,RECT c){
       text(d,val,{vl,bx.top,vr+P(2),bx.bottom},fText,gTyping||gLimit?FG:DIM);
       if(gTyping&&gCaret&&!gFresh)flat(d,{vr+P(1),bx.top+P(8),vr+P(1)+(P(1)>1?P(1):1),bx.bottom-P(8)},0x161618,0xF2F2F3);
       gBtns.push_back({bx,15,""});}
-    flat(d,{px,P(354),r,P(355)},0xE8E8EA,0x29292E);
-    text(d,tr(L"Notifications",L"Уведомления"),{px,P(354),r,P(410)},fText,FG);
-    notifySwitch(d,{r-P(40),P(371),r,P(393)},gNotifyK<0?(gNotify?1.0:0.0):gNotifyK);
-    gBtns.push_back({{r-P(48),P(366),r+P(4),P(398)},16,""});
-    flat(d,{px,P(410),r,P(411)},0xE8E8EA,0x29292E);
-    text(d,tr(L"Scale",L"Масштаб"),{px,P(410),r,P(466)},fText,FG);
-    {RECT minus={r-P(124),P(422),r-P(92),P(454)},plus={r-P(32),P(422),r,P(454)};
-      for(RECT bx:{minus,plus}){G::Color k=PtInRect(&bx,gMouse)?T(0xE4E4E7,0x39393F):T(0xFFFFFF,0x2C2C31);fill(d,bx,10,k,k);}
+    row(2,tr(L"Notifications",L"Уведомления"));sw(2,gNotifyK<0?(gNotify?1.0:0.0):gNotifyK,16);
+    row(3,tr(L"Scale",L"Масштаб"));
+    {int y0=setMid(3,28),y1=y0+P(28);RECT minus={r-P(120),y0,r-P(92),y1},plus={r-P(28),y0,r,y1};
+      for(RECT bx:{minus,plus}){G::Color k=PtInRect(&bx,gMouse)?T(0xE4E4E7,0x39393F):T(0xFFFFFF,0x2C2C31);fill(d,bx,9,k,k);}
       text(d,L"−",minus,fText,gZoom>80?FG:DIM,DT_CENTER);text(d,L"+",plus,fText,gZoom<110?FG:DIM,DT_CENTER);
-      text(d,std::to_wstring(gZoom)+L"%",{r-P(92),P(422),r-P(32),P(454)},fText,FG,DT_CENTER);
+      text(d,std::to_wstring(gZoom)+L"%",{r-P(92),y0,r-P(28),y1},fText,FG,DT_CENTER);
       gBtns.push_back({minus,22,""});gBtns.push_back({plus,23,""});}
-    flat(d,{px,P(466),r,P(467)},0xE8E8EA,0x29292E);
-    text(d,tr(L"Start with Windows",L"Запуск с Windows"),{px,P(466),r,P(514)},fText,FG);
-    notifySwitch(d,{r-P(40),P(479),r,P(501)},gAutoK<0?(gAuto?1.0:0.0):gAutoK);
-    gBtns.push_back({{r-P(48),P(474),r+P(4),P(506)},29,""});
-    flat(d,{px,P(514),r,P(515)},0xE8E8EA,0x29292E);
-    text(d,tr(L"YouTube subtitles",L"Субтитры YouTube"),{px,P(514),r,P(562)},fText,FG);
+    row(4,tr(L"Start with Windows",L"Запуск с Windows"));sw(4,gAutoK<0?(gAuto?1.0:0.0):gAutoK,29);
+    row(5,tr(L"YouTube subtitles",L"Субтитры YouTube"));sw(5,gSubsK<0?(gSubs?1.0:0.0):gSubsK,30);
+    row(6,tr(L"Actors in search",L"Актёры в поиске"));sw(6,gActorsK<0?(gActors?1.0:0.0):gActorsK,98);
     {int st=gChk;wstring ft=st==1?wstring(tr(L"Checking for updates…",L"Проверяем обновления…")):st==2?wstring(tr(L"You have the latest version",L"У вас последняя версия")):st==3?tr(L"Available: version ",L"Доступна версия ")+verName((int)gUpdVer):st==4?wstring(tr(L"Could not check",L"Не удалось проверить")):tr(L"Downloaded this month: ",L"Скачано за месяц: ")+human(gMonthBytes);
       text(d,ft,{px,c.bottom-P(51),r-P(42),c.bottom-P(19)},fSmall,DIM,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);drawUpdPill(d,{r-P(34),c.bottom-P(52),r,c.bottom-P(18)});}
-    notifySwitch(d,{r-P(40),P(527),r,P(549)},gSubsK<0?(gSubs?1.0:0.0):gSubsK);
-    gBtns.push_back({{r-P(48),P(522),r+P(4),P(554)},30,""});
   }
   gMouse=mouse;
   if(!gInfoId.empty()){
@@ -1680,7 +1684,7 @@ static void slide(bool on,int top){
   SelectObject(a,o1);SelectObject(f,o2);DeleteObject(m1);DeleteObject(m2);DeleteDC(a);DeleteDC(f);ReleaseDC(gWnd,d);
   InvalidateRect(gWnd,0,FALSE);
 }
-static void toggleNotify(){gNotify=!gNotify;savePrefs();slide(gNotify,P(371));}
+static void toggleNotify(){gNotify=!gNotify;savePrefs();slide(gNotify,setMid(2,22));}
 static wstring winPath(const string&u){wstring x=W(u);for(auto&c:x)if(c==L'/')c=L'\\';return x;}
 static bool insideDir(const wstring&root,const wstring&p){
   return p.size()>root.size()+1&&!_wcsnicmp(p.c_str(),root.c_str(),root.size())&&p[root.size()]==L'\\'&&p.find(L"\\..\\")==wstring::npos&&(p.size()<3||p.compare(p.size()-3,3,L"\\..")!=0);
@@ -2224,7 +2228,7 @@ static void click(POINT p){
       case 16:toggleNotify();break;
       case 29:{gAuto=!gAuto;bool on=gAuto;HKEY k;if(RegCreateKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",0,0,0,KEY_WRITE,0,&k,0)==0){
         if(gAuto){wchar_t me[MAX_PATH];GetModuleFileNameW(0,me,MAX_PATH);wstring v=wstring(L"\"")+me+L"\" --tray";RegSetValueExW(k,L"VTorrent",0,REG_SZ,(BYTE*)v.c_str(),(DWORD)((v.size()+1)*2));}
-        else RegDeleteValueW(k,L"VTorrent");RegCloseKey(k);}slide(on,P(479));break;}
+        else RegDeleteValueW(k,L"VTorrent");RegCloseKey(k);}slide(on,setMid(4,22));break;}
       case 32:{int k=atoi(b.gid.c_str());string id=gInfoId;bool on=false;
         {std::lock_guard<std::mutex>l(gInfoMx);auto&fa=gInfo.o["files"].a;if(k>=0&&k<(int)fa.size()){string&pr=fa[k].o["priority"].s;on=pr=="0";pr=on?"4":"0";}else break;}
         gChkT[k]=GetTickCount64();SetTimer(gWnd,7,15,0);InvalidateRect(gWnd,0,FALSE);run([id,k,on]{torCmd("prio\t"+id+"\t"+std::to_string(k)+"\t"+(on?"4":"0"));});break;}
@@ -2247,7 +2251,7 @@ static void click(POINT p){
       case 91:{size_t k=(size_t)atoi(b.gid.c_str());if(k<gWatch.size()){wstring p=gWatch[k].path;PostMessageW(gWnd,WM_APP+13,0,(LPARAM)new wstring(p));}break;}
       case 89:{Card c;{std::lock_guard<std::mutex>l(gDiscMx);c=gDet;}bool had=isFollowed(c.title);fadeLayer([c]{followToggle(c.title);});msg(had?tr(L"Stopped following",L"Слежение выключено"):tr(L"New episodes will download automatically",L"Новые серии будут скачиваться сами"));gToastOk=!had;break;}
       case 88:{Card c;{std::lock_guard<std::mutex>l(gDiscMx);c=gDet;}trailerStart(c.title,c.kind);break;}
-      case 90:{Card c;bool ok=false;{std::lock_guard<std::mutex>l(gDiscMx);size_t k=(size_t)atoi(b.gid.c_str()+1);const auto&vec=b.gid[0]=='r'?gRes:b.gid[0]=='s'?gSimilar:b.gid[0]=='f'?gFran:gHome[std::min(2,std::max(0,b.gid[0]-'a'))];if(k<vec.size()){c=vec[k];ok=true;}}if(ok)fadeLayer([c]{openCard(c);});break;}
+      case 90:{Card c;bool ok=false;{std::lock_guard<std::mutex>l(gDiscMx);size_t k=(size_t)atoi(b.gid.c_str()+1);std::vector<Card>shown=shownRes();const auto&vec=b.gid[0]=='r'?shown:b.gid[0]=='s'?gSimilar:b.gid[0]=='f'?gFran:gHome[std::min(2,std::max(0,b.gid[0]-'a'))];if(k<vec.size()){c=vec[k];ok=true;}}if(ok)fadeLayer([c]{openCard(c);});break;}
       case 61:{string id=b.gid,nm;{std::lock_guard<std::mutex>l(gMx);for(auto&i:gItems)if(i.gid==id)nm=i.name;}
         string enc;for(unsigned char ch:nm){if(isalnum(ch)||ch=='-'||ch=='_'||ch=='.')enc+=(char)ch;else{char t[8];snprintf(t,8,"%%%02X",ch);enc+=t;}}
         wstring mg=L"magnet:?xt=urn:btih:"+W(id)+L"&dn="+W(enc);
@@ -2287,7 +2291,8 @@ static void click(POINT p){
         if(GetFileAttributesW(w.c_str())==INVALID_FILE_ATTRIBUTES){msg(tr(L"The file is not on disk yet.",L"Файла ещё нет на диске."));break;}
         {wstring nm=w;size_t q=nm.find_last_of(L'\\');if(q!=wstring::npos)nm=nm.substr(q+1);openPlayer(w,nm);}break;}
       case 31:{std::lock_guard<std::mutex>l(gYtUiMx);gYtLang++;if(gYtLang>=(int)gYtLangs.size())gYtLang=-1;}InvalidateRect(gWnd,0,FALSE);break;
-      case 30:gSubs=!gSubs;savePrefs();slide(gSubs,P(527));break;
+      case 30:gSubs=!gSubs;savePrefs();slide(gSubs,setMid(5,22));break;
+      case 98:gActors=!gActors;savePrefs();slide(gActors,setMid(6,22));break;
       case 10:pickDir();saveDir();break;
     }
     return;
@@ -2315,7 +2320,7 @@ static LinkDrop gDrop;
 static bool onField(LPARAM l){RECT c;GetClientRect(gWnd,&c);RECT f={P(28),P(74),c.right-P(294),P(120)};POINT p={GET_X_LPARAM(l),GET_Y_LPARAM(l)};return gPage==1&&!gPanel&&gAnim==0&&PtInRect(&f,p);}
 static void makeFonts(){
   auto font=[](int sz,int wt){return CreateFontW(-P(sz),0,0,0,wt,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");};
-  HFONT a=fTitle,b=fText,c=fSmall,e0=fSec;fSec=font(22,700);fTitle=font(26,700);fText=font(15,500);fSmall=font(13,400);
+  HFONT a=fTitle,b=fText,c=fSmall,e0=fSec;fSec=font(22,700);fTitle=font(26,700);fText=font(15,500);fSmall=font(13,400);if(fNav)DeleteObject(fNav);fNav=font(18,600);
   if(gEdit)SendMessageW(gEdit,WM_SETFONT,(WPARAM)fText,TRUE);if(gSearch)SendMessageW(gSearch,WM_SETFONT,(WPARAM)fSmall,TRUE);
   if(a){DeleteObject(a);DeleteObject(b);DeleteObject(c);}if(e0)DeleteObject(e0);
 }
