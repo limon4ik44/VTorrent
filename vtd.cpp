@@ -10,6 +10,7 @@
 #include <libtorrent/write_resume_data.hpp>
 #include <libtorrent/bencode.hpp>
 #include <libtorrent/error_code.hpp>
+#include <libtorrent/session_params.hpp>
 #include <windows.h>
 #include <iostream>
 #include <fstream>
@@ -30,7 +31,7 @@ static std::wstring W(const string&u){if(u.empty())return L"";int n=MultiByteToW
 static string U(const std::wstring&w){if(w.empty())return "";int n=WideCharToMultiByte(CP_UTF8,0,w.data(),(int)w.size(),0,0,0,0);string s(n,0);WideCharToMultiByte(CP_UTF8,0,w.data(),(int)w.size(),&s[0],n,0,0);return s;}
 static bool readF(const std::wstring&p,std::vector<char>&b){HANDLE f=CreateFileW(p.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,0,OPEN_EXISTING,0,0);if(f==INVALID_HANDLE_VALUE)return false;DWORD n=GetFileSize(f,0),r=0;b.resize(n);if(n)ReadFile(f,b.data(),n,&r,0);CloseHandle(f);b.resize(r);return true;}
 static void writeF(const std::wstring&p,const char*d,size_t n){std::wstring t=p+L".tmp";HANDLE f=CreateFileW(t.c_str(),GENERIC_WRITE,0,0,CREATE_ALWAYS,0,0);if(f==INVALID_HANDLE_VALUE)return;DWORD w;WriteFile(f,d,(DWORD)n,&w,0);CloseHandle(f);MoveFileExW(t.c_str(),p.c_str(),MOVEFILE_REPLACE_EXISTING);}
-static const char*TR[]={"udp://tracker.opentrackr.org:1337/announce","udp://open.stealth.si:80/announce","udp://tracker.torrent.eu.org:451/announce","udp://exodus.desync.com:6969/announce","udp://open.demonii.com:1337/announce","udp://tracker.tiny-vps.com:6969/announce","udp://explodie.org:6969/announce","udp://opentracker.io:6969/announce"};
+static const char*TR[]={"udp://tracker.opentrackr.org:1337/announce","udp://open.stealth.si:80/announce","udp://tracker.torrent.eu.org:451/announce","udp://exodus.desync.com:6969/announce","udp://open.demonii.com:1337/announce","udp://tracker.tiny-vps.com:6969/announce","udp://explodie.org:6969/announce","udp://opentracker.io:6969/announce","udp://tracker.openbittorrent.com:6969/announce","udp://opentor.net:6969/announce","udp://tracker.dler.org:6969/announce","http://tracker.opentrackr.org:1337/announce"};
 static void addTrackers(lt::add_torrent_params&p){for(auto t:TR)if(std::find(p.trackers.begin(),p.trackers.end(),string(t))==p.trackers.end()){p.trackers.push_back(t);p.tracker_tiers.push_back(1);}}
 static string state(const lt::torrent_status&st){
   if(st.errc)return "error";
@@ -83,6 +84,7 @@ static void alerts(){
         std::lock_guard<std::mutex>l(gM);gH.erase(id);gStat.erase(id);
       }
     }
+    if(tick%20==0){bool busy=false;{std::lock_guard<std::mutex>l(gM);for(auto&kv:gStat)if(state(kv.second)=="active")busy=true;}SetThreadExecutionState(busy?(ES_CONTINUOUS|ES_SYSTEM_REQUIRED):ES_CONTINUOUS);}
     Sleep(250);
     if(tick%2==0)gS->post_torrent_updates();
     if(++tick%20==0)saveAll();
@@ -140,18 +142,20 @@ int wmain(int argc,wchar_t**argv){
   sp.set_str(lt::settings_pack::listen_interfaces,"0.0.0.0:6881,[::]:6881");
   sp.set_str(lt::settings_pack::dht_bootstrap_nodes,"router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,dht.libtorrent.org:25401");
   sp.set_int(lt::settings_pack::active_downloads,3);sp.set_int(lt::settings_pack::active_seeds,0);sp.set_int(lt::settings_pack::active_limit,50);
-  sp.set_int(lt::settings_pack::connections_limit,400);
-  sp.set_int(lt::settings_pack::connections_limit,800);sp.set_int(lt::settings_pack::connection_speed,200);sp.set_int(lt::settings_pack::torrent_connect_boost,150);
+  sp.set_int(lt::settings_pack::connections_limit,500);sp.set_int(lt::settings_pack::connection_speed,80);sp.set_int(lt::settings_pack::torrent_connect_boost,80);
   sp.set_int(lt::settings_pack::max_out_request_queue,2000);sp.set_int(lt::settings_pack::max_allowed_in_request_queue,2000);
-  sp.set_int(lt::settings_pack::request_timeout,15);sp.set_int(lt::settings_pack::peer_connect_timeout,7);sp.set_int(lt::settings_pack::min_reconnect_time,5);
+  sp.set_int(lt::settings_pack::request_timeout,30);sp.set_int(lt::settings_pack::peer_connect_timeout,10);sp.set_int(lt::settings_pack::request_queue_time,5);sp.set_int(lt::settings_pack::file_pool_size,200);sp.set_int(lt::settings_pack::min_reconnect_time,5);
   sp.set_int(lt::settings_pack::max_peerlist_size,8000);sp.set_int(lt::settings_pack::max_failcount,6);
   sp.set_int(lt::settings_pack::mixed_mode_algorithm,lt::settings_pack::prefer_tcp);
   sp.set_int(lt::settings_pack::send_socket_buffer_size,1<<20);sp.set_int(lt::settings_pack::recv_socket_buffer_size,1<<20);
-  sp.set_int(lt::settings_pack::max_queued_disk_bytes,16<<20);sp.set_int(lt::settings_pack::aio_threads,8);
-  sp.set_int(lt::settings_pack::unchoke_slots_limit,60);sp.set_bool(lt::settings_pack::strict_end_game_mode,false);
+  sp.set_int(lt::settings_pack::max_queued_disk_bytes,64<<20);sp.set_int(lt::settings_pack::aio_threads,8);
+  sp.set_int(lt::settings_pack::unchoke_slots_limit,8);sp.set_bool(lt::settings_pack::strict_end_game_mode,false);
   sp.set_bool(lt::settings_pack::announce_to_all_trackers,true);sp.set_bool(lt::settings_pack::announce_to_all_tiers,true);
   sp.set_int(lt::settings_pack::alert_mask,lt::alert_category::status|lt::alert_category::storage|lt::alert_category::error);
-  lt::session ses(sp);gS=&ses;
+  std::wstring dhtFile=std::wstring(argv[1])+L"\\dht.state";
+  lt::session_params par;{std::vector<char>b;if(readF(dhtFile,b)&&!b.empty()){try{par.dht_state=lt::read_session_params(lt::span<const char>(b.data(),b.size()),lt::session_handle::save_dht_state).dht_state;}catch(std::exception&){}}}
+  par.settings=sp;lt::session ses(std::move(par));gS=&ses;
+  {struct{ULONG v,c,s;}pt={1,0x1,0};typedef BOOL(WINAPI*F)(HANDLE,int,void*,DWORD);F f=(F)(void*)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"SetProcessInformation");if(f)f(GetCurrentProcess(),4,&pt,sizeof pt);}
   deadLoad();
   WIN32_FIND_DATAW fd;HANDLE fh=FindFirstFileW((std::wstring(argv[1])+L"\\*.resume").c_str(),&fd);
   if(fh!=INVALID_HANDLE_VALUE){do{std::vector<char>b;if(!readF(std::wstring(argv[1])+L"\\"+fd.cFileName,b))continue;lt::error_code ec;
@@ -161,6 +165,7 @@ int wmain(int argc,wchar_t**argv){
   std::cout.setf(std::ios::unitbuf);string line;
   while(std::getline(std::cin,line)){if(!line.empty()&&line.back()=='\r')line.pop_back();if(line=="quit")break;std::cout<<cmd(line)<<"\n";}
   gRun=false;al.join();
+  {auto buf=lt::write_session_params_buf(ses.session_state(lt::session_handle::save_dht_state),lt::session_handle::save_dht_state);writeF(dhtFile,buf.data(),buf.size());}
   {std::vector<lt::torrent_handle>hs;{std::lock_guard<std::mutex>l(gM);for(auto&kv:gH)hs.push_back(kv.second);}
    int want=0;for(auto&h:hs)if(h.is_valid()&&h.status().has_metadata){h.save_resume_data(lt::torrent_handle::save_info_dict);want++;}
    for(int i=0;i<want&&i<200;){std::vector<lt::alert*>v;ses.wait_for_alert(lt::seconds(2));ses.pop_alerts(&v);if(v.empty()&&i>0)break;
