@@ -706,7 +706,7 @@ static wstring probeLink(const wstring&url){
   return nm+(len>0?L" · "+human(len):L"");
 }
 static void probeAsync(const wstring&url,std::function<void(const wstring&)>cb){
-  {std::lock_guard<std::mutex>l(gHintMx);auto q=gProbeCache.find(url);if(q!=gProbeCache.end()){cb(q->second);return;}}
+  {wstring hit;bool have=false;{std::lock_guard<std::mutex>l(gHintMx);auto q=gProbeCache.find(url);if(q!=gProbeCache.end()){hit=q->second;have=true;}}if(have){cb(hit);return;}}
   std::thread([url,cb]{wstring r=probeLink(url);{std::lock_guard<std::mutex>l(gHintMx);gProbeCache[url]=r;}cb(r);PostMessageW(gWnd,WM_APP+15,0,0);}).detach();
 }
 static void menuRect(const RECT&c,RECT&box,int&n,int&ih){ih=P(36);int W=P(220),H=(int)gMenuItems.size()*ih+P(12);int x=gMenuPt.x,y=gMenuPt.y;if(x+W>c.right-P(8))x=c.right-W-P(8);if(y+H>c.bottom-P(8))y=gMenuPt.y-H;if(y<P(8))y=P(8);box={x,y,x+W,y+H};n=(int)gMenuItems.size();}
