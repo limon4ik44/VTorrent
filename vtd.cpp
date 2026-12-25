@@ -32,7 +32,15 @@ static string U(const std::wstring&w){if(w.empty())return "";int n=WideCharToMul
 static bool readF(const std::wstring&p,std::vector<char>&b){HANDLE f=CreateFileW(p.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,0,OPEN_EXISTING,0,0);if(f==INVALID_HANDLE_VALUE)return false;DWORD n=GetFileSize(f,0),r=0;b.resize(n);if(n)ReadFile(f,b.data(),n,&r,0);CloseHandle(f);b.resize(r);return true;}
 static void writeF(const std::wstring&p,const char*d,size_t n){std::wstring t=p+L".tmp";HANDLE f=CreateFileW(t.c_str(),GENERIC_WRITE,0,0,CREATE_ALWAYS,0,0);if(f==INVALID_HANDLE_VALUE)return;DWORD w;WriteFile(f,d,(DWORD)n,&w,0);CloseHandle(f);MoveFileExW(t.c_str(),p.c_str(),MOVEFILE_REPLACE_EXISTING);}
 static const char*TR[]={"udp://tracker.opentrackr.org:1337/announce","udp://open.stealth.si:80/announce","udp://tracker.torrent.eu.org:451/announce","udp://exodus.desync.com:6969/announce","udp://open.demonii.com:1337/announce","udp://tracker.tiny-vps.com:6969/announce","udp://explodie.org:6969/announce","udp://opentracker.io:6969/announce","udp://tracker.openbittorrent.com:6969/announce","udp://opentor.net:6969/announce","udp://tracker.dler.org:6969/announce","http://tracker.opentrackr.org:1337/announce"};
-static void addTrackers(lt::add_torrent_params&p){for(auto t:TR)if(std::find(p.trackers.begin(),p.trackers.end(),string(t))==p.trackers.end()){p.trackers.push_back(t);p.tracker_tiers.push_back(1);}}
+static std::wstring gTrFile;
+static std::vector<string>freshTrackers(){std::vector<string>out;HANDLE f=CreateFileW(gTrFile.c_str(),GENERIC_READ,FILE_SHARE_READ,0,OPEN_EXISTING,0,0);if(f==INVALID_HANDLE_VALUE)return out;
+  char buf[8192];DWORD n=0;ReadFile(f,buf,sizeof buf,&n,0);CloseHandle(f);std::istringstream in(string(buf,n));string l;
+  while(out.size()<30&&std::getline(in,l)){while(!l.empty()&&(l.back()=='\r'||l.back()==' '))l.pop_back();if(l.size()<200&&(!l.compare(0,6,"udp://")||!l.compare(0,7,"http://")||!l.compare(0,8,"https://")))out.push_back(l);}
+  return out;}
+static void addTrackers(lt::add_torrent_params&p){
+  if(p.ti&&p.ti->priv())return;
+  std::vector<string>all(std::begin(TR),std::end(TR));for(auto&t:freshTrackers())all.push_back(t);
+  for(auto&t:all)if(std::find(p.trackers.begin(),p.trackers.end(),t)==p.trackers.end()){p.trackers.push_back(t);p.tracker_tiers.push_back(1);}}
 static string state(const lt::torrent_status&st){
   if(st.errc)return "error";
   if(st.is_finished)return "complete";
@@ -144,7 +152,7 @@ static string cmd(const string&line){
   return "ERR unknown";
 }
 int wmain(int argc,wchar_t**argv){
-  if(argc<2)return 2;gDir=U(argv[1]);CreateDirectoryW(argv[1],0);
+  if(argc<2)return 2;gDir=U(argv[1]);CreateDirectoryW(argv[1],0);gTrFile=std::wstring(argv[1])+L"\\trackers.txt";
   lt::settings_pack sp;
   sp.set_str(lt::settings_pack::user_agent,"VTorrent/1.0");sp.set_str(lt::settings_pack::peer_fingerprint,"-VT0100-");
   sp.set_str(lt::settings_pack::listen_interfaces,"0.0.0.0:6881,[::]:6881");

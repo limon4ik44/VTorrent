@@ -129,7 +129,7 @@ static bool startEngine(){
   gPort=20000+(rnd[16]*256+rnd[17])%30000;
   wstring cmd=L"\""+exe+L"\" --no-conf --enable-rpc --rpc-listen-port="+std::to_wstring(gPort)+L" --rpc-secret="+W(gSecret)+
     L" --stop-with-process="+std::to_wstring(GetCurrentProcessId())+L" \"--input-file="+ses+L"\" \"--save-session="+ses+
-    L"\" --save-session-interval=10 --continue=true --max-connection-per-server=16 --split=16 --min-split-size=1M --uri-selector=adaptive --max-concurrent-downloads=3 --disk-cache=128M --bt-max-peers=100 --bt-request-peer-speed-limit=20M --optimize-concurrent-downloads=true --piece-length=1M --lowest-speed-limit=0 --bt-save-metadata=false --min-split-size=1M"
+    L"\" --save-session-interval=10 --continue=true --max-connection-per-server=16 --split=16 --min-split-size=1M --uri-selector=adaptive --max-concurrent-downloads=3 --disk-cache=128M --bt-max-peers=100 --bt-request-peer-speed-limit=20M --optimize-concurrent-downloads=true --piece-length=1M --lowest-speed-limit=0 --bt-save-metadata=false --socket-recv-buffer-size=4M --max-tries=20 --retry-wait=3 --connect-timeout=15 --timeout=30 --max-file-not-found=5 --http-accept-gzip=false \"--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36\""
     L" --bt-tracker=udp://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://exodus.desync.com:6969/announce,udp://open.demonii.com:1337/announce,udp://tracker.tiny-vps.com:6969/announce,udp://explodie.org:6969/announce,udp://tracker.moeking.me:6969/announce,udp://opentracker.io:6969/announce --bt-tracker-connect-timeout=10 --bt-tracker-timeout=15 --enable-dht6=true --dht-entry-point6=dht.transmissionbt.com:6881 --enable-dht=true --enable-peer-exchange=true --bt-enable-lpd=true --dht-entry-point=router.bittorrent.com:6881"
     L" \"--dht-file-path="+gData+L"\\dht.dat\" --rpc-max-request-size=32M --follow-torrent=mem"
     L" --bt-tracker=udp://tracker.opentrackr.org:1337/announce,udp://open.demonii.com:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://exodus.desync.com:6969/announce"
@@ -2579,6 +2579,7 @@ int WINAPI wWinMain(HINSTANCE hi,HINSTANCE,PWSTR,int show){
       bool ok=netOk();if(ok)bad=0;else bad++;bool now=ok||bad<2;
       if(now!=state){state=now;gOnline=now;PostMessageW(gWnd,WM_APP+11,0,0);}
       for(int i=0;i<(ok?60:20)&&gRun;i++)Sleep(100);}}).detach();SetTimer(gWnd,9,1000,0);SetTimer(gWnd,15,400,0);SetTimer(gWnd,10,2000,0);SetFocus(gEdit);
+  std::thread([]{string b;if(httpGet(L"https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt",b)&&b.size()>20&&b.size()<8192&&b.find("://")!=string::npos){CreateDirectoryW((gData+L"\\lt").c_str(),0);writeFile(gData+L"\\lt\\trackers.txt",b);}}).detach();
   std::thread t(poll);std::thread jobs(worker);
   std::thread([]{Sleep(6000);std::lock_guard<std::mutex>u(gYtUpd);if(!gRun||GetFileAttributesW(ytExe().c_str())==INVALID_FILE_ATTRIBUTES)return;HANDLE pr=0,jb=0,rd=0;
     if(!spawnProc(L"\""+ytExe()+L"\" -U --no-colors",pr,jb,rd))return;string o;readAll(pr,jb,rd,90000,o);CloseHandle(rd);CloseHandle(pr);if(jb)CloseHandle(jb);}).detach();openArg(arg);
