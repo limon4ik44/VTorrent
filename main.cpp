@@ -1120,6 +1120,12 @@ static void blitRound(HDC d,const std::shared_ptr<G::Bitmap>&bm,int x,int y,int 
   BLENDFUNCTION f={AC_SRC_OVER,0,255,AC_SRC_ALPHA};AlphaBlend(d,x,y,w,h,q->second.dc,0,0,w,h,f);}
 static wstring subOf(const Card&c){wstring r=c.sub;if(c.rating>0){wchar_t b[16];swprintf(b,16,L"%.1f",c.rating);r+=wstring(L"  ·  ★ ")+b;}if(!c.rt.empty())r+=L"  ·  RT "+c.rt;return r;}
 static bool suspiciousTor(const TorRes&t,int kind){wstring l=t.name;for(auto&ch:l)ch=towlower(ch);for(auto k:{L".exe",L".scr",L".msi",L".bat",L".apk",L"keygen",L"activator",L"codec",L"installer"})if(l.find(k)!=wstring::npos&&!(kind==1&&wstring(k)==L".exe"))return true;if(kind!=1&&t.size>0&&t.size<30LL*1024*1024)return true;return false;}
+template<class A>static std::vector<string>relPaths(const A&files,string dir){
+  auto norm=[](string&x){for(auto&c:x)if(c=='\\')c='/';};norm(dir);while(!dir.empty()&&dir.back()=='/')dir.pop_back();dir+="/";
+  std::vector<string>v;for(size_t k=0;k<files.size();k++){string p=files[k]["path"].s;norm(p);if(!p.compare(0,dir.size(),dir))p=p.substr(dir.size());if(p.empty())p="—";v.push_back(p);}
+  if(v.size()>1){size_t s0=v[0].find('/');if(s0!=string::npos){string top=v[0].substr(0,s0+1);bool all=true;for(auto&p:v)if(p.compare(0,top.size(),top))all=false;if(all)for(auto&p:v)p=p.substr(top.size());}}
+  return v;
+}
 static std::vector<Card>shownRes(){std::vector<Card>v;for(auto&x:gRes)if(gActors||x.kind!=3)v.push_back(x);return v;}
 static void drawCard(HDC d,RECT r,const Card&cd,int cmd,const string&gid){
   int ph=(r.right-r.left)*3/2;RECT pr={r.left,r.top,r.right,r.top+ph};bool hv=PtInRect(&pr,gMouse)||PtInRect(&r,gMouse);
@@ -1440,12 +1446,12 @@ static void paint(HDC d,RECT c){
     const auto&files=info["files"].a;
     text(d,tr(L"Files: ",L"Файлы: ")+std::to_wstring(files.size()),{l,y+P(188),rr,y+P(214)},fText,FG);
     int listTop=y+P(220),listBottom=bottom-P(14),rowH=P(40);
-    string root=info["dir"].s+"/";
+    std::vector<string>rel=relPaths(files,info["dir"].s);
     struct Row{bool dir;string key,name;int depth,fi;long long len,got;int on,off;};
     struct Agg{long long len=0,got=0;int on=0,off=0,first=-1;};
     std::vector<Row>rows;
     {std::map<string,Agg>ag;std::vector<std::vector<string>>parts(files.size());
-     for(size_t k=0;k<files.size();k++){string p=files[k]["path"].s;if(!p.compare(0,root.size(),root))p=p.substr(root.size());if(p.empty())p="—";
+     for(size_t k=0;k<files.size();k++){const string&p=rel[k];
        size_t a=0;for(;;){size_t b=p.find('/',a);if(b==string::npos){parts[k].push_back(p.substr(a));break;}parts[k].push_back(p.substr(a,b-a));a=b+1;}
        long long len=_atoi64(files[k]["length"].s.c_str()),got=_atoi64(files[k]["completedLength"].s.c_str());bool off=files[k]["priority"].s=="0";
        string key;for(size_t q=0;q+1<parts[k].size();q++){key+=(q?"/":"")+parts[k][q];auto&g=ag[key];g.len+=len;g.got+=got;(off?g.off:g.on)++;if(g.first<0)g.first=(int)k;}}
@@ -2260,9 +2266,9 @@ static void click(POINT p){
           gClipDone=mg;msg(tr(L"Magnet link copied",L"Magnet-ссылка скопирована"));gToastOk=true;}break;}
       case 62:{string id=b.gid;fadeLayer([id]{std::string t;{std::lock_guard<std::mutex>l(gMx);if(gPinned.count(id))gPinned.erase(id);else gPinned.insert(id);applyOrder(gItems);for(auto&x:gPinned)t+=x+"\n";}writeFile(gData+L"\\pinned.txt",t);});break;}
       case 43:{if(gOpen.count(b.gid))gOpen.erase(b.gid);else gOpen.insert(b.gid);break;}
-      case 44:{string id=gInfoId,key=b.gid+"/";bool on=false;std::vector<int>ks;string root;
-        {std::lock_guard<std::mutex>l(gInfoMx);root=gInfo["dir"].s+"/";auto&fa=gInfo.o["files"].a;
-         for(size_t k=0;k<fa.size();k++){string p=fa[k]["path"].s;if(!p.compare(0,root.size(),root))p=p.substr(root.size());if(!p.compare(0,key.size(),key)){ks.push_back((int)k);if(fa[k]["priority"].s=="0")on=true;}}
+      case 44:{string id=gInfoId,key=b.gid+"/";bool on=false;std::vector<int>ks;
+        {std::lock_guard<std::mutex>l(gInfoMx);auto&fa=gInfo.o["files"].a;std::vector<string>rel=relPaths(fa,gInfo["dir"].s);
+         for(size_t k=0;k<fa.size();k++){if(!rel[k].compare(0,key.size(),key)){ks.push_back((int)k);if(fa[k]["priority"].s=="0")on=true;}}
          for(int k:ks)fa[k].o["priority"].s=on?"4":"0";}
         ULONGLONG n=GetTickCount64();for(int k:ks)gChkT[k]=n;for(auto&q:gOpen)(void)q;gChkT[1000000+(ks.empty()?0:ks[0])]=n;SetTimer(gWnd,7,15,0);
         run([id,ks,on]{for(int k:ks)torCmd("prio\t"+id+"\t"+std::to_string(k)+"\t"+(on?"4":"0"));});break;}
