@@ -307,7 +307,10 @@ static bool netProbe(const wchar_t*host,const wchar_t*path,bool tls){
   if(r)WinHttpCloseHandle(r);if(c)WinHttpCloseHandle(c);WinHttpCloseHandle(ses);return ok;}
 static bool netOk(){return netProbe(L"www.msftconnecttest.com",L"/connecttest.txt",false)||netProbe(L"www.gstatic.com",L"/generate_204",true)||netProbe(L"one.one.one.one",L"/",true);}
 static std::map<string,string>gTorSeen;static bool gTorFirst=true;static std::map<string,std::pair<string,ULONGLONG>>gTorPend;static std::mutex gTorPendMx;
+static wstring human(long long b);
+static wstring noSpaceText(unsigned long long need,unsigned long long room){return wstring(tr(L"Not enough disk space: need ",L"Нет места на диске: нужно "))+human((long long)need)+tr(L", free ",L", свободно ")+human((long long)room);}
 static void torAppend(std::vector<Item>&out){
+  static std::map<string,ULONGLONG>noSpace;
   if(!gTorOn)return;string r=torCmd("list");if(r.empty()||r[0]!='[')return;const char*p=r.c_str();J j=parse(p);
   ULARGE_INTEGER av={};bool haveSpace=GetDiskFreeSpaceExW(gDir.c_str(),&av,0,0)!=0;unsigned long long keep=100ull<<20,room=av.QuadPart>keep?av.QuadPart-keep:0;
   for(auto&x:j.a){
@@ -321,7 +324,10 @@ static void torAppend(std::vector<Item>&out){
     auto q=gTorSeen.find(i.gid);
     if(i.status=="complete"&&!gTorFirst&&(q==gTorSeen.end()||q->second!="complete")){PostMessageW(gWnd,WM_APP+5,0,(LPARAM)new wstring(W(i.name)));scanAsync(i.path,i.name);}
     gTorSeen[i.gid]=i.status;
-    if(haveSpace&&i.status=="active"&&i.total>i.done&&(unsigned long long)(i.total-i.done)>room){torCmd("pause\t"+i.gid);i.status="paused";i.speed=0;fail(tr(L"Not enough disk space. Download paused.",L"Не хватает места на диске. Загрузка на паузе."));}
+    {ULARGE_INTEGER iv={};wstring dd=::W(i.dir);unsigned long long rm=room;bool hs=haveSpace;if(!dd.empty()&&GetDiskFreeSpaceExW(dd.c_str(),&iv,0,0)){hs=true;rm=iv.QuadPart>keep?iv.QuadPart-keep:0;}
+      unsigned long long need=i.total>i.done?(unsigned long long)(i.total-i.done):0;bool full=hs&&need>rm;
+      if(full&&i.status=="active"){torCmd("pause\t"+i.gid);i.status="paused";i.speed=0;ULONGLONG&at=noSpace[i.gid];if(!at||GetTickCount64()-at>5000){at=GetTickCount64();fail(noSpaceText(need,rm));}}
+      if(full&&i.status=="paused"&&noSpace.count(i.gid))i.note="nospace:"+std::to_string(need)+":"+std::to_string(rm);else if(!full)noSpace.erase(i.gid);}
     out.push_back(i);}
   gTorFirst=false;
 }
@@ -404,7 +410,7 @@ static void poll(){
         if(i.flen[k]>0&&!sp.count(i.files[k])&&sparsify(i.files[k],i.flen[k]))sp.insert(i.files[k]);}
       {ULARGE_INTEGER av={};if(GetDiskFreeSpaceExW(gDir.c_str(),&av,0,0)){unsigned long long keep=100ull<<20,room=av.QuadPart>keep?av.QuadPart-keep:0;std::vector<string>low;
         for(auto&i:v)if(i.status=="active"&&i.total>0&&i.total>i.done&&(unsigned long long)(i.total-i.done)>room)low.push_back(i.gid);
-        for(auto&id:low){J z;rpc("forcePause",Q(id),z);rpc("saveSession","",z);fail(tr(L"Not enough disk space. Download paused.",L"Не хватает места на диске. Загрузка на паузе."));}}}}
+        for(auto&id:low){J z;rpc("forcePause",Q(id),z);rpc("saveSession","",z);for(auto&i:v)if(i.gid==id)fail(noSpaceText((unsigned long long)(i.total-i.done),room));}}}}
     Sleep(700);
   }
 }
@@ -1338,7 +1344,8 @@ static void paint(HDC d,RECT c){
       else if(err)st=tr(L"Error: ",L"Ошибка: ")+::W(i.err);
       else{st=human(i.done)+tr(L" of ",L" из ")+(i.total?human(i.total):L"?");
         if(i.total>0)st+=L" · "+std::to_wstring((int)(i.done*100.0/i.total))+L"%";
-        if(!i.note.compare(0,4,"chk:"))st=tr(L"Checking files ",L"Проверка файлов ")+::W(i.note.substr(4))+L"%";
+        if(!i.note.compare(0,8,"nospace:")){unsigned long long need=0,rm=0;sscanf(i.note.c_str()+8,"%llu:%llu",&need,&rm);st=noSpaceText(need,rm);}
+        else if(!i.note.compare(0,4,"chk:"))st=tr(L"Checking files ",L"Проверка файлов ")+::W(i.note.substr(4))+L"%";
         else if(i.status=="paused"&&isHeld(i.gid))st+=tr(L" · starts after the current one",L" · в очереди, начнётся после текущей");
         else if(i.status=="paused")st+=tr(L" · paused",L" · пауза");
         else if(i.status=="waiting"){int pos=0;for(auto&o:v){if(o.status=="waiting")pos++;if(o.gid==i.gid)break;}
