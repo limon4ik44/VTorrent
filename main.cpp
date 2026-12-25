@@ -2236,9 +2236,9 @@ static void click(POINT p){
       case 29:{gAuto=!gAuto;bool on=gAuto;HKEY k;if(RegCreateKeyExW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",0,0,0,KEY_WRITE,0,&k,0)==0){
         if(gAuto){wchar_t me[MAX_PATH];GetModuleFileNameW(0,me,MAX_PATH);wstring v=wstring(L"\"")+me+L"\" --tray";RegSetValueExW(k,L"VTorrent",0,REG_SZ,(BYTE*)v.c_str(),(DWORD)((v.size()+1)*2));}
         else RegDeleteValueW(k,L"VTorrent");RegCloseKey(k);}slide(on,setMid(4,22));break;}
-      case 32:{int k=atoi(b.gid.c_str());string id=gInfoId;bool on=false,done=false;
-        {std::lock_guard<std::mutex>l(gInfoMx);auto&fa=gInfo.o["files"].a;if(k>=0&&k<(int)fa.size()){string&pr=fa[k].o["priority"].s;on=pr=="0";pr=on?"4":"0";}else break;done=gInfo["status"].s=="complete";}
-        gChkT[k]=GetTickCount64();SetTimer(gWnd,7,15,0);InvalidateRect(gWnd,0,FALSE);run([id,k,on,done]{torCmd("prio\t"+id+"\t"+std::to_string(k)+"\t"+(on?"4":"0"));if(on&&done)torCmd("resume\t"+id);});break;}
+      case 32:{int k=atoi(b.gid.c_str());string id=gInfoId;bool on=false;
+        {std::lock_guard<std::mutex>l(gInfoMx);auto&fa=gInfo.o["files"].a;if(k>=0&&k<(int)fa.size()){string&pr=fa[k].o["priority"].s;on=pr=="0";pr=on?"4":"0";}else break;}
+        gChkT[k]=GetTickCount64();SetTimer(gWnd,7,15,0);InvalidateRect(gWnd,0,FALSE);run([id,k,on]{torCmd("prios\t"+id+"\t"+(on?"4":"0")+"\t"+std::to_string(k));});break;}
       case 52:closePlayer();break;case 54:playerToggle();break;case 53:case 55:break;case 56:playerSeek(gPosMs-5000);break;case 57:playerSeek(gPosMs+5000);break;case 58:gSubOn=!gSubOn;break;case 59:playerRate();break;case 60:pipToggle();break;
       case 64:case 65:{string path;{std::lock_guard<std::mutex>l(gMx);for(auto&i:gItems)if(i.gid==b.gid)path=i.path;}if(path.empty())break;if(GetFileAttributesW(W(path).c_str())==INVALID_FILE_ATTRIBUTES&&GetFileAttributesW(([&]{wstring w=W(path);for(auto&c:w)if(c==L'/')c=L'\\';return w;})().c_str())==INVALID_FILE_ATTRIBUTES){msg(tr(L"The file is not on disk yet.",L"Файла ещё нет на диске."));break;}convertMedia(path,b.cmd==64);break;}
       case 63:{POINT q={b.r.right-P(220),b.r.bottom+P(4)};openMenu(b.gid,q,0);break;}
@@ -2266,12 +2266,12 @@ static void click(POINT p){
           gClipDone=mg;msg(tr(L"Magnet link copied",L"Magnet-ссылка скопирована"));gToastOk=true;}break;}
       case 62:{string id=b.gid;fadeLayer([id]{std::string t;{std::lock_guard<std::mutex>l(gMx);if(gPinned.count(id))gPinned.erase(id);else gPinned.insert(id);applyOrder(gItems);for(auto&x:gPinned)t+=x+"\n";}writeFile(gData+L"\\pinned.txt",t);});break;}
       case 43:{if(gOpen.count(b.gid))gOpen.erase(b.gid);else gOpen.insert(b.gid);break;}
-      case 44:{string id=gInfoId,key=b.gid+"/";bool on=false,done=false;std::vector<int>ks;
+      case 44:{string id=gInfoId,key=b.gid+"/";bool on=false;std::vector<int>ks;
         {std::lock_guard<std::mutex>l(gInfoMx);auto&fa=gInfo.o["files"].a;std::vector<string>rel=relPaths(fa,gInfo["dir"].s);
          for(size_t k=0;k<fa.size();k++){if(!rel[k].compare(0,key.size(),key)){ks.push_back((int)k);if(fa[k]["priority"].s=="0")on=true;}}
-         for(int k:ks)fa[k].o["priority"].s=on?"4":"0";done=gInfo["status"].s=="complete";}
+         for(int k:ks)fa[k].o["priority"].s=on?"4":"0";}
         ULONGLONG n=GetTickCount64();for(int k:ks)gChkT[k]=n;for(auto&q:gOpen)(void)q;gChkT[1000000+(ks.empty()?0:ks[0])]=n;SetTimer(gWnd,7,15,0);
-        run([id,ks,on,done]{for(int k:ks)torCmd("prio\t"+id+"\t"+std::to_string(k)+"\t"+(on?"4":"0"));if(on&&done)torCmd("resume\t"+id);});break;}
+        run([id,ks,on]{string l;for(int k:ks)l+=(l.empty()?"":",")+std::to_string(k);if(!l.empty())torCmd("prios\t"+id+"\t"+(on?"4":"0")+"\t"+l);});break;}
       case 38:{string id=gInfoId;msg(tr(L"Checking files…",L"Проверка файлов…"));run([id]{torCmd("recheck\t"+id);});break;}
       case 39:{string path;{std::lock_guard<std::mutex>l(gMx);for(auto&i:gItems)if(i.gid==b.gid)path=i.path;}
         if(path.empty())break;msg(tr(L"Extracting…",L"Распаковка…"));gToastOk=true;

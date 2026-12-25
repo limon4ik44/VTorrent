@@ -90,13 +90,17 @@ static void alerts(){
     if(++tick%20==0)saveAll();
   }
 }
+static std::map<string,std::vector<lt::download_priority_t>>gPrio;
+static std::vector<lt::download_priority_t>prioOf(const lt::torrent_handle&h){
+  auto ti=h.torrent_file();string id=hex(h.info_hashes().get_best());auto q=gPrio.find(id);if(q!=gPrio.end())return q->second;
+  auto v=h.get_file_priorities();if(ti)v.resize(ti->files().num_files(),lt::default_priority);return v;}
 static string info(const lt::torrent_handle&h){
   lt::torrent_status st;{std::lock_guard<std::mutex>l(gM);auto q=gStat.find(hex(h.info_hashes().get_best()));if(q!=gStat.end())st=q->second;else st=h.status();}std::ostringstream o;string base=st.save_path;
   o<<"{\"status\":\""<<state(st)<<"\",\"totalLength\":\""<<st.total_wanted<<"\",\"completedLength\":\""<<st.total_wanted_done
    <<"\",\"downloadSpeed\":\""<<st.download_payload_rate<<"\",\"uploadSpeed\":\""<<st.upload_payload_rate<<"\",\"numSeeders\":\""<<st.num_seeds<<"\",\"connections\":\""<<st.num_peers
    <<"\",\"dir\":\""<<esc(base)<<"\",\"bittorrent\":{\"info\":{\"name\":\""<<esc(st.name)<<"\"}},\"files\":[";
   auto ti=h.torrent_file();
-  if(ti){std::vector<int64_t>prog;h.file_progress(prog);auto pr=h.get_file_priorities();auto&fs=ti->files();
+  if(ti){std::vector<int64_t>prog;h.file_progress(prog);auto pr=prioOf(h);auto&fs=ti->files();
     for(int i=0;i<fs.num_files();i++){lt::file_index_t fi(i);if(i)o<<",";o<<"{\"path\":\""<<esc(base+"/"+fs.file_path(fi))<<"\",\"length\":\""<<fs.file_size(fi)<<"\",\"completedLength\":\""<<(i<(int)prog.size()?prog[i]:0)<<"\",\"priority\":\""<<(i<(int)pr.size()?(int)static_cast<std::uint8_t>(pr[i]):4)<<"\"}";}}
   o<<"]}";
   return o.str();
@@ -122,11 +126,15 @@ static string cmd(const string&line){
     if(c=="pause"){h.unset_flags(lt::torrent_flags::auto_managed);h.pause();h.save_resume_data(lt::torrent_handle::save_info_dict);gS->post_torrent_updates();return "OK";}
     if(c=="resume"){h.clear_error();h.set_flags(lt::torrent_flags::auto_managed);h.resume();gS->post_torrent_updates();return "OK";}
     if(c=="info")return info(h);
-    {std::string id=hex(h.info_hashes().get_best());auto keys=keysOf(h.info_hashes());if(auto ti=h.torrent_file())for(auto&k:keysOf(ti->info_hashes()))keys.push_back(k);keys.push_back(id);keys.push_back(f[1]);for(auto&k:keys)gDead.insert(k);deadSave();{std::lock_guard<std::mutex>l(gGM);for(auto&k:keys)gGone.insert(k);}purgeResume(keys);{std::lock_guard<std::mutex>l(gM);gH.erase(f[1]);}DeleteFileW((W(gDir)+L"\\"+W(id)+L".resume").c_str());}
+    {std::string id=hex(h.info_hashes().get_best());auto keys=keysOf(h.info_hashes());if(auto ti=h.torrent_file())for(auto&k:keysOf(ti->info_hashes()))keys.push_back(k);keys.push_back(id);keys.push_back(f[1]);gPrio.erase(id);for(auto&k:keys)gDead.insert(k);deadSave();{std::lock_guard<std::mutex>l(gGM);for(auto&k:keys)gGone.insert(k);}purgeResume(keys);{std::lock_guard<std::mutex>l(gM);gH.erase(f[1]);}DeleteFileW((W(gDir)+L"\\"+W(id)+L".resume").c_str());}
     gS->remove_torrent(h,(f.size()>=3&&f[2]=="1")?lt::session::delete_files:lt::remove_flags_t{});return "OK";}
-  if(c=="prio"&&f.size()>=4){auto h=find(f[1]);if(!h.is_valid())return "ERR none";h.file_priority(lt::file_index_t(atoi(f[2].c_str())),lt::download_priority_t((uint8_t)atoi(f[3].c_str())));h.save_resume_data(lt::torrent_handle::save_info_dict);return "OK";}
+  if(c=="prios"&&f.size()>=4){auto h=find(f[1]);if(!h.is_valid())return "ERR none";auto v=prioOf(h);int pr=atoi(f[2].c_str());bool was=h.status().is_finished;
+    std::istringstream in(f[3]);string n;while(std::getline(in,n,',')){int i=atoi(n.c_str());if(i>=0&&i<(int)v.size())v[i]=lt::download_priority_t((uint8_t)pr);}
+    gPrio[hex(h.info_hashes().get_best())]=v;h.prioritize_files(v);
+    if(pr>0&&was){h.clear_error();h.set_flags(lt::torrent_flags::auto_managed);h.resume();}
+    h.save_resume_data(lt::torrent_handle::save_info_dict);gS->post_torrent_updates();return "OK";}
   if(c=="stream"&&f.size()>=3){auto h=find(f[1]);if(!h.is_valid())return "ERR none";
-    h.set_flags(lt::torrent_flags::sequential_download);h.file_priority(lt::file_index_t(atoi(f[2].c_str())),lt::download_priority_t(7));
+    h.set_flags(lt::torrent_flags::sequential_download);{auto v=prioOf(h);int i=atoi(f[2].c_str());if(i>=0&&i<(int)v.size()){v[i]=lt::download_priority_t(7);gPrio[hex(h.info_hashes().get_best())]=v;h.prioritize_files(v);}}
     if(!h.status().is_finished){h.set_flags(lt::torrent_flags::auto_managed);h.resume();}gS->post_torrent_updates();return "OK";}
   if(c=="recheck"&&f.size()>=2){auto h=find(f[1]);if(!h.is_valid())return "ERR none";{std::lock_guard<std::mutex>l(gM);gRecheck.insert(f[1]);}
     h.clear_error();h.set_flags(lt::torrent_flags::auto_managed);h.resume();h.force_recheck();gS->post_torrent_updates();return "OK";}
