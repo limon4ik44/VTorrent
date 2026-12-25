@@ -293,11 +293,11 @@ static void applyOrder(std::vector<Item>&v){
 }
 static wstring etaText(long long t){
   auto n=[](long long v){return std::to_wstring(v);};
-  if(t>=365LL*86400)return tr(L"more than a year left",L"осталось больше года");
-  if(t>=86400)return tr(L"",L"осталось ")+n(t/86400)+tr(L" d ",L" дн ")+n(t%86400/3600)+tr(L" h left",L" ч");
-  if(t>=3600)return tr(L"",L"осталось ")+n(t/3600)+tr(L" h ",L" ч ")+n(t%3600/60)+tr(L" min left",L" мин");
-  if(t>=60)return tr(L"",L"осталось ")+n(t/60)+tr(L" min ",L" мин ")+n(t%60)+tr(L" s left",L" с");
-  return tr(L"",L"осталось ")+n(t)+tr(L" s left",L" с");
+  if(t>=365LL*86400)return tr(L"more than a year left",L"ост. больше года");
+  if(t>=86400)return tr(L"",L"ост. ")+n(t/86400)+tr(L" d ",L" дн ")+n(t%86400/3600)+tr(L" h left",L" ч");
+  if(t>=3600)return tr(L"",L"ост. ")+n(t/3600)+tr(L" h ",L" ч ")+n(t%3600/60)+tr(L" min left",L" мин");
+  if(t>=60)return tr(L"",L"ост. ")+n(t/60)+tr(L" min ",L" мин ")+n(t%60)+tr(L" s left",L" с");
+  return tr(L"",L"ост. ")+n(t)+tr(L" s left",L" с");
 }
 static bool netProbe(const wchar_t*host,const wchar_t*path,bool tls){
   HINTERNET ses=WinHttpOpen(L"Mozilla/5.0",WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,0,0,0);if(!ses)return false;WinHttpSetTimeouts(ses,3000,3000,3000,3000);
@@ -1048,7 +1048,7 @@ static void drawGear(HDC d,RECT r,bool hv){
 }
 static double gNavX=-1;static int gNavW=0;static bool gNavMoving=false;
 static void drawNav(HDC d,RECT c){
-  int m=P(28);RECT gr={m,P(18),m+P(36),P(54)};bool hv=PtInRect(&gr,gMouse);
+  int m=P(28);RECT gr={m,P(20),m+P(36),P(56)};bool hv=PtInRect(&gr,gMouse);
   if(hv){G::Color bg=T(0xEFEFF1,0x24242A);fill(d,gr,10,bg,bg);}
   drawGear(d,gr,hv);gBtns.push_back({gr,6,""});
   int x=m+P(52);SelectObject(d,fNav);
@@ -1224,7 +1224,7 @@ static void drawDiscover(HDC d,RECT c){
     int n=std::min(3,(int)gWatch.size()),g2=P(14),w2=std::min((int)P(340),(int)((c.right-2*m-g2*(n-1))/n));
     for(int i=0;i<n;i++){auto&x=gWatch[i];RECT r={m+i*(w2+g2),y+P(48),m+i*(w2+g2)+w2,y+P(48)+P(70)};bool hv=PtInRect(&r,gMouse);G::Color bg=hv?T(0xECECEE,0x232327):T(0xF5F5F6,0x1A1A1D);fill(d,r,12,bg,bg);
       text(d,x.title,{r.left+P(16),r.top+P(10),r.right-P(16),r.top+P(32)},fSmall,FG,DT_LEFT|DT_END_ELLIPSIS|DT_SINGLELINE);
-      long long left=(x.dur-x.pos)/60000;text(d,std::to_wstring(left+1)+tr(L" min left",L" мин осталось"),{r.left+P(16),r.top+P(32),r.right-P(16),r.top+P(52)},fSmall,DIM,DT_LEFT|DT_SINGLELINE);
+      long long left=(x.dur-x.pos)/60000;text(d,std::to_wstring(left+1)+tr(L" min left",L" мин ост."),{r.left+P(16),r.top+P(32),r.right-P(16),r.top+P(52)},fSmall,DIM,DT_LEFT|DT_SINGLELINE);
       RECT tr0={r.left+P(16),r.bottom-P(10),r.right-P(16),r.bottom-P(7)};G::Color t0=T(0xE2E2E5,0x34343A),t1=T(0x161618,0xF2F2F3);fill(d,tr0,1,t0,t0);RECT t2=tr0;t2.right=tr0.left+(int)((tr0.right-tr0.left)*(double)x.pos/std::max(1LL,x.dur));fill(d,t2,1,t1,t1);
       gBtns.push_back({r,91,std::to_string(i)});}}
   for(int k=0;k<3;k++){loadHome(k);int y=y0+off+k*secH-gDiscScroll;if(y>c.bottom||y+secH<y0)continue;
@@ -1331,6 +1331,7 @@ static void paint(HDC d,RECT c){
       if(done)st=tr(L"Done · ",L"Готово · ")+human(i.total);
       else if(err)st=tr(L"Error: ",L"Ошибка: ")+::W(i.err);
       else{st=human(i.done)+tr(L" of ",L" из ")+(i.total?human(i.total):L"?");
+        if(i.total>0)st+=L" · "+std::to_wstring((int)(i.done*100.0/i.total))+L"%";
         if(!i.note.compare(0,4,"chk:"))st=tr(L"Checking files ",L"Проверка файлов ")+::W(i.note.substr(4))+L"%";
         else if(i.status=="paused"&&isHeld(i.gid))st+=tr(L" · starts after the current one",L" · в очереди, начнётся после текущей");
         else if(i.status=="paused")st+=tr(L" · paused",L" · пауза");
