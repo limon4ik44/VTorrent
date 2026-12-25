@@ -150,13 +150,13 @@ int wmain(int argc,wchar_t**argv){
   sp.set_str(lt::settings_pack::listen_interfaces,"0.0.0.0:6881,[::]:6881");
   sp.set_str(lt::settings_pack::dht_bootstrap_nodes,"router.bittorrent.com:6881,router.utorrent.com:6881,dht.transmissionbt.com:6881,dht.libtorrent.org:25401");
   sp.set_int(lt::settings_pack::active_downloads,3);sp.set_int(lt::settings_pack::active_seeds,0);sp.set_int(lt::settings_pack::active_limit,50);
-  sp.set_int(lt::settings_pack::connections_limit,500);sp.set_int(lt::settings_pack::connection_speed,80);sp.set_int(lt::settings_pack::torrent_connect_boost,80);
+  sp.set_int(lt::settings_pack::connections_limit,500);sp.set_int(lt::settings_pack::connection_speed,120);sp.set_int(lt::settings_pack::torrent_connect_boost,200);
   sp.set_int(lt::settings_pack::max_out_request_queue,2000);sp.set_int(lt::settings_pack::max_allowed_in_request_queue,2000);
-  sp.set_int(lt::settings_pack::request_timeout,30);sp.set_int(lt::settings_pack::peer_connect_timeout,10);sp.set_int(lt::settings_pack::request_queue_time,5);sp.set_int(lt::settings_pack::file_pool_size,200);sp.set_int(lt::settings_pack::min_reconnect_time,5);
+  sp.set_int(lt::settings_pack::request_timeout,30);sp.set_int(lt::settings_pack::peer_connect_timeout,10);sp.set_int(lt::settings_pack::request_queue_time,3);sp.set_int(lt::settings_pack::peer_turnover,6);sp.set_int(lt::settings_pack::peer_turnover_interval,120);sp.set_int(lt::settings_pack::file_pool_size,200);sp.set_int(lt::settings_pack::min_reconnect_time,5);
   sp.set_int(lt::settings_pack::max_peerlist_size,8000);sp.set_int(lt::settings_pack::max_failcount,6);
   sp.set_int(lt::settings_pack::mixed_mode_algorithm,lt::settings_pack::prefer_tcp);
-  sp.set_int(lt::settings_pack::send_socket_buffer_size,1<<20);sp.set_int(lt::settings_pack::recv_socket_buffer_size,1<<20);
-  sp.set_int(lt::settings_pack::max_queued_disk_bytes,64<<20);sp.set_int(lt::settings_pack::aio_threads,8);
+  sp.set_int(lt::settings_pack::send_socket_buffer_size,1<<20);sp.set_int(lt::settings_pack::recv_socket_buffer_size,4<<20);
+  sp.set_int(lt::settings_pack::max_queued_disk_bytes,128<<20);sp.set_int(lt::settings_pack::aio_threads,16);sp.set_int(lt::settings_pack::hashing_threads,4);sp.set_bool(lt::settings_pack::piece_extent_affinity,true);
   sp.set_int(lt::settings_pack::unchoke_slots_limit,8);sp.set_bool(lt::settings_pack::strict_end_game_mode,false);
   sp.set_bool(lt::settings_pack::announce_to_all_trackers,true);sp.set_bool(lt::settings_pack::announce_to_all_tiers,true);
   sp.set_int(lt::settings_pack::alert_mask,lt::alert_category::status|lt::alert_category::storage|lt::alert_category::error);

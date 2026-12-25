@@ -130,6 +130,8 @@ Section "VTorrent"
   File "repo.txt"
   File "vid\qjs.exe"
   File "vid\vtd.exe"
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="VTorrent" program="$INSTDIR\vtd.exe"'
+  nsExec::Exec 'netsh advfirewall firewall add rule name="VTorrent" dir=in action=allow program="$INSTDIR\vtd.exe" enable=yes profile=any'
   SetOutPath "$INSTDIR"
   File "com.vtorrent.host.json"
   SetOutPath "$INSTDIR\extension"
@@ -204,6 +206,7 @@ Function un.DelPageLeave
   ${NSD_GetState} $UnChk $UnDel
 FunctionEnd
 Section "Uninstall"
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="VTorrent" program="$INSTDIR\vtd.exe"'
   Call un.CheckRunning
   SetShellVarContext all
   Delete "$INSTDIR\VTorrent.exe"
