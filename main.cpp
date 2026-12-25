@@ -849,7 +849,7 @@ static int gPage=0,gHomeCat=-1;static bool gDetOn=false;
 static std::mutex gDiscMx;static std::vector<Card>gHome[3];static int gHomeState[3]={0,0,0};
 static std::vector<Card>gRes;static int gResBusy=0;static wstring gQuery;static bool gResAsked=false;
 static Card gDet;static std::vector<TorRes>gTors;static int gTorState=0;
-static int gDiscScroll=0;static double gDiscTarget=0,gDiscPosD=0;static int gDiscMax=0;
+static int gDiscScroll=0;static double gDiscTarget=0,gDiscPosD=0;static int gDiscMax=0;static RECT gScRect={0,0,0,0};
 static std::map<wstring,std::shared_ptr<G::Bitmap>>gImgs;static std::set<wstring>gImgBusy;static std::atomic<int>gImgJobs{0};
 static void hideEdit(){ShowWindow(gEdit,SW_HIDE);if(gSearch)ShowWindow(gSearch,SW_HIDE);}
 static bool gPickOn=false;static int gModal=0;
@@ -1145,7 +1145,7 @@ static void cardMetrics(const RECT&c,int&cw,int&cols,int&gap){int m=P(28);gap=P(
 static void drawGrid(HDC d,RECT c,int y0,const std::vector<Card>&cards,char tag){
   int m=P(28),cw,cols,gap;cardMetrics(c,cw,cols,gap);int rowH=cw*3/2+P(64)+gap;
   int rows=((int)cards.size()+cols-1)/cols;int total=rows*rowH;int view=c.bottom-y0-P(16);gDiscMax=std::max(0,total-view);if(gDiscScroll>gDiscMax)gDiscScroll=gDiscMax;if(gDiscTarget>gDiscMax)gDiscTarget=gDiscMax;
-  int saved=SaveDC(d);IntersectClipRect(d,0,y0,c.right,c.bottom);
+  gScRect={0,y0,c.right,c.bottom};int saved=SaveDC(d);IntersectClipRect(d,0,y0,c.right,c.bottom);
   for(size_t k=0;k<cards.size();k++){int rw=(int)k/cols,cl=(int)k%cols;int x=m+cl*(cw+gap),y=y0+rw*rowH-gDiscScroll;if(y>c.bottom||y+rowH<y0)continue;
     drawCard(d,{x,y,x+cw,y+cw*3/2+P(52)},cards[k],90,std::string(1,tag)+std::to_string(k));}
   RestoreDC(d,saved);
@@ -1176,7 +1176,7 @@ static void drawDiscover(HDC d,RECT c){
     else if(st==3)drawCenterMsg(d,c,ly-P(40),tr(L"Could not reach the torrent index. Check your internet or VPN.",L"Не удалось получить торренты. Проверьте интернет или VPN."),true);
     else if(tors.empty()){drawCenterMsg(d,c,ly-P(40),tr(L"No torrents found for this title.",L"Торрентов для этого названия не найдено."),false);if(simBlock>0){gDiscMax=0;drawSim(ly+P(110));}}
     else{int total=(int)tors.size()*rowH+simBlock,view=c.bottom-ly-P(10);gDiscMax=std::max(0,total-view);if(gDiscScroll>gDiscMax)gDiscScroll=gDiscMax;if(gDiscTarget>gDiscMax)gDiscTarget=gDiscMax;
-      int saved=SaveDC(d);IntersectClipRect(d,0,ly,c.right,c.bottom);
+      gScRect={0,ly,c.right,c.bottom};int saved=SaveDC(d);IntersectClipRect(d,0,ly,c.right,c.bottom);
       for(size_t k=0;k<tors.size();k++){int y=ly+(int)k*rowH-gDiscScroll;if(y>c.bottom||y+rowH<ly)continue;auto&t=tors[k];
         RECT bt={c.right-m-P(110),y+P(10),c.right-m,y+P(44)};
         flat(d,{m,y+rowH-P(1),c.right-m,y+rowH},0xE8E8EA,0x29292E);
@@ -1225,7 +1225,7 @@ static void drawDiscover(HDC d,RECT c){
   int cw,cols,gap;cardMetrics(c,cw,cols,gap);int cardH=cw*3/2+P(52),secH=P(48)+cardH+P(26);
   watchEnsure();int off=gWatch.empty()?0:P(42)+P(70)+P(28);
   gDiscMax=std::max(0,(int)(3*secH+off-(c.bottom-y0-P(10))));if(gDiscScroll>gDiscMax)gDiscScroll=gDiscMax;if(gDiscTarget>gDiscMax)gDiscTarget=gDiscMax;
-  int saved=SaveDC(d);IntersectClipRect(d,0,y0,c.right,c.bottom);
+  gScRect={0,y0,c.right,c.bottom};int saved=SaveDC(d);IntersectClipRect(d,0,y0,c.right,c.bottom);
   if(off){int y=y0-gDiscScroll;text(d,tr(L"Continue watching",L"Продолжить просмотр"),{m,y,c.right-m,y+P(42)},fTitle,FG,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
     int n=std::min(3,(int)gWatch.size()),g2=P(14),w2=std::min((int)P(340),(int)((c.right-2*m-g2*(n-1))/n));
     for(int i=0;i<n;i++){auto&x=gWatch[i];RECT r={m+i*(w2+g2),y+P(48),m+i*(w2+g2)+w2,y+P(48)+P(70)};bool hv=PtInRect(&r,gMouse);G::Color bg=hv?T(0xECECEE,0x232327):T(0xF5F5F6,0x1A1A1D);fill(d,r,12,bg,bg);
@@ -1307,7 +1307,7 @@ static void drawModal(HDC d,const RECT&c){
 }
 static bool gSkipToast=false,gToastFrame=false;static void drawToastLayer(HDC d,const RECT&c0);
 static void paint(HDC d,RECT c){
-  gBtns.clear();
+  gBtns.clear();gScRect={0,0,0,0};
   if(gOffK>=0.999){SetBkMode(d,TRANSPARENT);drawOffline(d,c,1.0,GetTickCount64()/1000.0);return;}
   POINT mouse=gMouse;if(!gAsk.empty()||!gInfoId.empty()||!gYtUrl.empty()||gPanel||gModal)gMouse={-1,-1};SetBkMode(d,TRANSPARENT);
   int w=c.right,m=P(28),top=P(144),h=P(100);
@@ -1464,7 +1464,7 @@ static void paint(HDC d,RECT c){
        if(vis){long long len=_atoi64(files[k]["length"].s.c_str()),got=_atoi64(files[k]["completedLength"].s.c_str());bool off=files[k]["priority"].s=="0";
          rows.push_back({false,"",parts[k].back(),(int)parts[k].size()-1,(int)k,len,got,off?0:1,off?1:0});}}}
     int maxS=(int)rows.size()*rowH-(listBottom-listTop);if(maxS<0)maxS=0;gInfoMax=maxS;if(gInfoScroll>maxS)gInfoScroll=maxS;if(gInfoScroll<0)gInfoScroll=0;if(gInfoTarget>maxS)gInfoTarget=maxS;if(gInfoTarget<0)gInfoTarget=0;
-    int saved=SaveDC(d);IntersectClipRect(d,l,listTop,rr,listBottom);
+    gScRect={l,listTop,rr,listBottom};int saved=SaveDC(d);IntersectClipRect(d,l,listTop,rr,listBottom);
     for(int r=gInfoScroll/rowH;r<(int)rows.size();r++){
       auto&R=rows[r];int fy=listTop+r*rowH-gInfoScroll;if(fy>=listBottom)break;
       int k=R.fi,ind=R.depth*P(22);
@@ -2378,18 +2378,63 @@ static void changeZoom(int step){
   }
 }
 static bool gScrolling=false;
+struct ScrollCache{HDC base=0,tall=0,frame=0;HBITMAP b1=0,b2=0,b3=0;HGDIOBJ o1=0,o2=0,o3=0;RECT c={},area={};int s0=0,extra=0;bool info=false,det=false;int page=0,cat=0;string id;
+  void drop(){if(!base)return;SelectObject(base,o1);SelectObject(tall,o2);SelectObject(frame,o3);DeleteObject(b1);DeleteObject(b2);DeleteObject(b3);DeleteDC(base);DeleteDC(tall);DeleteDC(frame);base=tall=frame=0;}
+  bool same(){RECT n;GetClientRect(gWnd,&n);return base&&n.right==c.right&&n.bottom==c.bottom&&info==!gInfoId.empty()&&id==gInfoId&&det==gDetOn&&page==gPage&&cat==gHomeCat;}
+  bool build(){
+    drop();GetClientRect(gWnd,&c);HDC d=GetDC(gWnd);base=CreateCompatibleDC(d);tall=CreateCompatibleDC(d);frame=CreateCompatibleDC(d);
+    b1=CreateCompatibleBitmap(d,c.right,c.bottom);b3=CreateCompatibleBitmap(d,c.right,c.bottom);o1=SelectObject(base,b1);o3=SelectObject(frame,b3);
+    POINT mp=gMouse;gMouse={-1,-1};bool skip=gSkipToast;gSkipToast=true;paint(base,c);
+    info=!gInfoId.empty();id=gInfoId;det=gDetOn;page=gPage;cat=gHomeCat;area=gScRect;
+    int &sc=info?gInfoScroll:gDiscScroll;int max=info?gInfoMax:gDiscMax;extra=std::min(max,(int)c.bottom*2);s0=std::max(0,std::min(sc-extra/2,max-extra));
+    b2=CreateCompatibleBitmap(d,c.right,c.bottom+extra);o2=SelectObject(tall,b2);ReleaseDC(gWnd,d);
+    bool ok=b2&&extra>0&&area.bottom>area.top;
+    if(ok){int ds=gDiscScroll,dm=gDiscMax,is=gInfoScroll,im=gInfoMax;double dt=gDiscTarget,it=gInfoTarget;auto btns=gBtns;RECT keep=area;
+      sc=s0;RECT big={0,0,c.right,c.bottom+extra};paint(tall,big);
+      gDiscScroll=ds;gDiscMax=dm;gInfoScroll=is;gInfoMax=im;gDiscTarget=dt;gInfoTarget=it;gBtns=btns;gScRect=keep;}
+    gSkipToast=skip;gMouse=mp;return ok;
+  }
+  void show(){
+    int cur=info?gInfoScroll:gDiscScroll;
+    BitBlt(frame,0,0,c.right,c.bottom,base,0,0,SRCCOPY);
+    BitBlt(frame,area.left,area.top,area.right-area.left,area.bottom-area.top,tall,area.left,area.top+cur-s0,SRCCOPY);
+    if(gOffK<=0.002){auto btns=gBtns;drawToastLayer(frame,c);gBtns=btns;}
+    HDC d=GetDC(gWnd);BitBlt(d,0,0,c.right,c.bottom,frame,0,0,SRCCOPY);ReleaseDC(gWnd,d);ValidateRect(gWnd,0);
+  }
+};
 static void runScroll(){
-  if(gScrolling)return;gScrolling=true;LARGE_INTEGER hz,t0,t1;QueryPerformanceFrequency(&hz);QueryPerformanceCounter(&t0);
+  if(gScrolling)return;gScrolling=true;LARGE_INTEGER hz,t0,t1;QueryPerformanceFrequency(&hz);QueryPerformanceCounter(&t0);ScrollCache sc;bool noCache=false;
   for(;;){
-    MSG m;while(PeekMessageW(&m,0,0,0,PM_REMOVE)){if(m.message==WM_QUIT){PostQuitMessage((int)m.wParam);gScrolling=false;return;}TranslateMessage(&m);DispatchMessageW(&m);}
+    MSG m;bool stop=false;while(PeekMessageW(&m,0,0,0,PM_REMOVE)){
+      if(m.message==WM_QUIT){PostQuitMessage((int)m.wParam);sc.drop();gScrolling=false;return;}
+      if((m.message>=WM_LBUTTONDOWN&&m.message<=WM_MBUTTONDBLCLK)||m.message==WM_KEYDOWN){stop=true;gDiscTarget=gDiscPosD=gDiscScroll;gInfoTarget=gInfoPosD=gInfoScroll;sc.drop();noCache=true;InvalidateRect(gWnd,0,FALSE);UpdateWindow(gWnd);}
+      if(m.message==WM_PAINT&&sc.base&&sc.same()){ValidateRect(gWnd,0);continue;}
+      TranslateMessage(&m);DispatchMessageW(&m);}
+    if(stop)break;
     QueryPerformanceCounter(&t1);double dt=(t1.QuadPart-t0.QuadPart)/(double)hz.QuadPart;t0=t1;if(dt>0.05)dt=0.05;if(dt<0.001)dt=0.001;double k=1-exp(-dt*13);bool busy=false;
     if(fabs(gDiscTarget-gDiscPosD)>=0.5){gDiscPosD+=(gDiscTarget-gDiscPosD)*k;busy=true;}else gDiscPosD=gDiscTarget;gDiscScroll=(int)floor(gDiscPosD+0.5);
     if(fabs(gInfoTarget-gInfoPosD)>=0.5){gInfoPosD+=(gInfoTarget-gInfoPosD)*k;busy=true;}else gInfoPosD=gInfoTarget;gInfoScroll=(int)floor(gInfoPosD+0.5);
-    InvalidateRect(gWnd,0,FALSE);UpdateWindow(gWnd);
+    bool can=!noCache&&busy&&!gPlayerOn&&!gPanel&&!gModal&&gAsk.empty()&&gYtUrl.empty()&&!gMenuOn&&gOffK<=0.002&&(!gInfoId.empty()||gPage!=1);
+    if(can){int cur=!gInfoId.empty()?gInfoScroll:gDiscScroll;
+      if(!sc.same()||cur<sc.s0||cur>sc.s0+sc.extra){if(!sc.build()){sc.drop();noCache=true;can=false;}}}
+    if(can)sc.show();else{sc.drop();InvalidateRect(gWnd,0,FALSE);UpdateWindow(gWnd);}
     if(!busy)break;
     if(DwmFlush()!=S_OK)Sleep(6);
   }
-  gScrolling=false;
+  sc.drop();gScrolling=false;InvalidateRect(gWnd,0,FALSE);UpdateWindow(gWnd);
+}
+static void runToast(){
+  static bool on=false;if(on)return;on=true;KillTimer(gWnd,6);LARGE_INTEGER hz,t0,t1;QueryPerformanceFrequency(&hz);QueryPerformanceCounter(&t0);
+  for(;;){
+    MSG m;while(PeekMessageW(&m,0,0,0,PM_REMOVE)){if(m.message==WM_QUIT){PostQuitMessage((int)m.wParam);on=false;return;}TranslateMessage(&m);DispatchMessageW(&m);}
+    KillTimer(gWnd,6);QueryPerformanceCounter(&t1);double dt=(t1.QuadPart-t0.QuadPart)/(double)hz.QuadPart;t0=t1;if(dt>0.033)dt=0.033;
+    gToastK+=(gToastOn?1:-1)*dt/0.28;bool done=false;
+    if(gToastK>=1){gToastK=1;if(gToastOn)done=true;}if(gToastK<=0){gToastK=0;if(!gToastOn){done=true;gToast.clear();}}
+    gToastFrame=true;InvalidateRect(gWnd,0,FALSE);UpdateWindow(gWnd);
+    if(done)break;
+    if(DwmFlush()!=S_OK)Sleep(6);
+  }
+  on=false;
 }
 static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
   if(gTaskbar&&m==gTaskbar){if(!IsWindowVisible(h))tray(NIM_ADD);return 0;}
@@ -2426,7 +2471,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
         if(gOffK>1)gOffK=1;if(gOffK<=0){gOffK=0;if(!gOffOn){KillTimer(h,11);lt=0;}}
         if(gVid)ShowWindow(gVid,gOffK>0.05?SW_HIDE:SW_SHOW);if(gOffOn&&gOffK>0.6)hideEdit();if(!gOffOn&&gOffK<0.6&&gInfoId.empty()&&gYtUrl.empty())showEdit();
         InvalidateRect(h,0,FALSE);return 0;}
-      if(w==7){bool busy=false;ULONGLONG nw=GetTickCount64();for(auto&q:gChkT)if(nw-q.second<200)busy=true;if(!busy){KillTimer(h,7);gChkT.clear();}InvalidateRect(h,0,FALSE);return 0;}if(w==6){static ULONGLONG lt=0;ULONGLONG nw=GetTickCount64();double dt=lt&&nw-lt<200?(nw-lt)/1000.0:0.016;lt=nw;gToastK+=(gToastOn?1:-1)*dt/0.28;if(gToastK>=1){gToastK=1;if(gToastOn){KillTimer(h,6);lt=0;}}if(gToastK<=0){gToastK=0;if(!gToastOn){KillTimer(h,6);gToast.clear();lt=0;}}gToastFrame=true;InvalidateRect(h,0,FALSE);UpdateWindow(h);}return 0;
+      if(w==7){bool busy=false;ULONGLONG nw=GetTickCount64();for(auto&q:gChkT)if(nw-q.second<200)busy=true;if(!busy){KillTimer(h,7);gChkT.clear();}InvalidateRect(h,0,FALSE);return 0;}if(w==6){runToast();}return 0;
     case WM_COPYDATA:{COPYDATASTRUCT*c=(COPYDATASTRUCT*)l;if(c->dwData==1&&c->cbData>=2&&c->cbData<65536){
         wstring*a=new wstring((const wchar_t*)c->lpData,c->cbData/2-1);PostMessageW(h,WM_APP+4,0,(LPARAM)a);}return TRUE;}
     case WM_APP+4:{wstring*a=(wstring*)l;restore();openArg(*a);delete a;return 0;}
