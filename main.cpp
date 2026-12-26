@@ -29,7 +29,7 @@ using std::min; using std::max;
 using std::string; using std::wstring;
 
 struct PPT_{ULONG Version;ULONG ControlMask;ULONG StateMask;};
-static void noThrottle(HANDLE p){PPT_ t={1,1,0};typedef BOOL(WINAPI*F)(HANDLE,int,LPVOID,DWORD);static F f=(F)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"SetProcessInformation");if(f)f(p,4,&t,sizeof t);}
+static void noThrottle(HANDLE p){PPT_ t={1,1,0},t2={1,5,0};typedef BOOL(WINAPI*F)(HANDLE,int,LPVOID,DWORD);static F f=(F)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"SetProcessInformation");if(f){f(p,4,&t,sizeof t);f(p,4,&t2,sizeof t2);}}
 static wstring W(const string& s){int n=MultiByteToWideChar(CP_UTF8,0,s.data(),(int)s.size(),0,0);wstring r(n,0);MultiByteToWideChar(CP_UTF8,0,s.data(),(int)s.size(),&r[0],n);return r;}
 static string U(const wstring& s){int n=WideCharToMultiByte(CP_UTF8,0,s.data(),(int)s.size(),0,0,0,0);string r(n,0);WideCharToMultiByte(CP_UTF8,0,s.data(),(int)s.size(),&r[0],n,0,0);return r;}
 
@@ -95,7 +95,7 @@ static bool torStart(HANDLE job){
   SetHandleInformation(inW,HANDLE_FLAG_INHERIT,0);SetHandleInformation(outR,HANDLE_FLAG_INHERIT,0);
   STARTUPINFOW si={sizeof si};si.dwFlags=STARTF_USESTDHANDLES;si.hStdInput=inR;si.hStdOutput=outW;si.hStdError=outW;
   wstring cmd=L"\""+exe+L"\" \""+gData+L"\\lt\"";PROCESS_INFORMATION pi;
-  BOOL ok=CreateProcessW(exe.c_str(),&cmd[0],0,0,TRUE,CREATE_NO_WINDOW,0,0,&si,&pi);if(ok)noThrottle(pi.hProcess);
+  BOOL ok=CreateProcessW(exe.c_str(),&cmd[0],0,0,TRUE,CREATE_NO_WINDOW|ABOVE_NORMAL_PRIORITY_CLASS,0,0,&si,&pi);if(ok)noThrottle(pi.hProcess);
   CloseHandle(inR);CloseHandle(outW);
   if(!ok){CloseHandle(inW);CloseHandle(outR);return false;}
   CloseHandle(pi.hThread);gTorProc=pi.hProcess;if(job)AssignProcessToJobObject(job,pi.hProcess);
@@ -137,7 +137,7 @@ static bool startEngine(){
     L" --check-integrity=false --max-tries=10 --retry-wait=3"
     L" --seed-time=0 --bt-save-metadata=false --rpc-save-upload-metadata=false --file-allocation=none --check-certificate=true \"--dir="+gDir+L"\"";
   STARTUPINFOW si={sizeof si};PROCESS_INFORMATION pi;
-  if(!CreateProcessW(exe.c_str(),&cmd[0],0,0,FALSE,CREATE_NO_WINDOW,0,0,&si,&pi))return false;
+  if(!CreateProcessW(exe.c_str(),&cmd[0],0,0,FALSE,CREATE_NO_WINDOW|ABOVE_NORMAL_PRIORITY_CLASS,0,0,&si,&pi))return false;noThrottle(pi.hProcess);
   CloseHandle(pi.hThread);gProc=pi.hProcess;
   HANDLE job=CreateJobObjectW(0,0);
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION li={};li.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
@@ -404,7 +404,7 @@ static void poll(){
     std::vector<Item>tv;if(ok)torAppend(tv);
     if(ok){{std::lock_guard<std::mutex>l(gMx);gItems.clear();for(auto&i:v){if(gHidden.count(i.gid))continue;auto q=gPend.find(i.gid);
         if(q!=gPend.end()){if(GetTickCount64()>q->second.second||i.status==q->second.first||i.status=="complete"||i.status=="error")gPend.erase(q);else{i.status=q->second.first;i.speed=0;}}
-        gItems.push_back(i);}for(auto&i:tv)gItems.push_back(i);ytAppend(gItems);applyOrder(gItems);bool anyAct=false;for(auto&i:gItems)if(i.status=="active")anyAct=true;SetThreadExecutionState(ES_CONTINUOUS|(anyAct?ES_SYSTEM_REQUIRED:0));}InvalidateRect(gWnd,0,FALSE);
+        gItems.push_back(i);}for(auto&i:tv)gItems.push_back(i);ytAppend(gItems);gItems.erase(std::remove_if(gItems.begin(),gItems.end(),[](const Item&q){return gHidden.count(q.gid)>0;}),gItems.end());applyOrder(gItems);bool anyAct=false;for(auto&i:gItems)if(i.status=="active")anyAct=true;SetThreadExecutionState(ES_CONTINUOUS|(anyAct?ES_SYSTEM_REQUIRED:0));}InvalidateRect(gWnd,0,FALSE);
       {std::vector<Item>cp;{std::lock_guard<std::mutex>l(gMx);cp=gItems;}statsAdd(cp);}
       {static std::set<string>sp;for(auto&i:v)if(i.bt&&i.status=="active")for(size_t k=0;k<i.files.size()&&k<i.flen.size();k++)
         if(i.flen[k]>0&&!sp.count(i.files[k])&&sparsify(i.files[k],i.flen[k]))sp.insert(i.files[k]);}
@@ -420,6 +420,8 @@ static COLORREF FG,DIM,CARD;
 static std::deque<std::function<void()>>gJobs;static std::mutex gJobMx;static std::condition_variable gJobCv;static bool gQuit=false;
 static void run(std::function<void()>f){{std::lock_guard<std::mutex>l(gJobMx);gJobs.push_back(std::move(f));}gJobCv.notify_one();}
 static void worker(){{J r;for(int i=0;i<50&&!rpc("getVersion","",r);i++)Sleep(100);}for(;;){std::function<void()>f;{std::unique_lock<std::mutex>l(gJobMx);gJobCv.wait(l,[]{return gQuit||!gJobs.empty();});if(gJobs.empty())return;f=std::move(gJobs.front());gJobs.pop_front();}f();}}
+static void commitDelete();
+struct PendDel{bool on=false,files=false,wasActive=false;string id,dir;std::vector<string>fl;ULONGLONG until=0;};static PendDel gUndo;
 static void fail(const wstring&t){PostMessageW(gWnd,WM_APP+3,0,(LPARAM)new wstring(t));}
 static wstring gToast;static wstring gClip,gClipDone;static double gClipK=0;static bool gClipOn=false;static DWORD gClipSeq=0;
 static double gToastK=0;static bool gToastOn=false;static bool gToastOk=false;
@@ -479,7 +481,7 @@ static bool isDownloadLink(const wstring&t){
   for(auto x:ext)if(e==x)return true;
   return false;
 }
-static void addUrl(){
+static void addUrl(){commitDelete();
   wchar_t b[8192];GetWindowTextW(gEdit,b,8192);wstring s=b;
   size_t a=s.find_first_not_of(L" \t\""),z=s.find_last_not_of(L" \t\"");if(a==wstring::npos)return;s=s.substr(a,z-a+1);
   if(isYoutubeUrl(s)){if(s.compare(0,4,L"http"))s=L"https://"+s;openYt(U(s));return;}
@@ -771,9 +773,13 @@ static void watchLoad(){gWatch.clear();HANDLE f=CreateFileW(watchFile().c_str(),
     WatchE x;x.path=ln.substr(0,a);x.title=ln.substr(a+1,b2-a-1);x.pos=_wtoi64(ln.substr(b2+1,c2-b2-1).c_str());x.dur=_wtoi64(ln.substr(c2+1).c_str());if(GetFileAttributesW(x.path.c_str())!=INVALID_FILE_ATTRIBUTES||x.path.compare(0,4,L"http")==0)gWatch.push_back(x);}}
 static void watchEnsure(){static bool wl=false;if(!wl&&!gData.empty()){wl=true;watchLoad();}}
 static float gRate=1.f;static bool gPip=false;static RECT gPipSaved={0};static int gPrefW=0,gPrefH=0;
-static void prefsSave(){if(gData.empty())return;RECT r;if(!gPip&&gWnd&&!IsIconic(gWnd)&&!IsZoomed(gWnd)){GetWindowRect(gWnd,&r);gPrefW=r.right-r.left;gPrefH=r.bottom-r.top;}
-  char b[128];snprintf(b,128,"%.3f %d %d",gVol,gPrefW,gPrefH);HANDLE f=CreateFileW((gData+L"\\prefs.txt").c_str(),GENERIC_WRITE,0,0,CREATE_ALWAYS,0,0);if(f==INVALID_HANDLE_VALUE)return;DWORD n;WriteFile(f,b,(DWORD)strlen(b),&n,0);CloseHandle(f);}
-static void prefsLoad(){if(gData.empty())return;HANDLE f=CreateFileW((gData+L"\\prefs.txt").c_str(),GENERIC_READ,FILE_SHARE_READ,0,OPEN_EXISTING,0,0);if(f==INVALID_HANDLE_VALUE)return;char b[128]={0};DWORD n;ReadFile(f,b,127,&n,0);CloseHandle(f);float v;int w,h;if(sscanf(b,"%f %d %d",&v,&w,&h)==3){if(v>=0&&v<=1)gVol=v;gPrefW=w;gPrefH=h;}}
+static int gPrefX=0,gPrefY=0,gPrefMax=-1;
+static void prefsSave(){if(gData.empty())return;if(!gPip&&gWnd){WINDOWPLACEMENT wp={sizeof wp};if(GetWindowPlacement(gWnd,&wp)){gPrefX=wp.rcNormalPosition.left;gPrefY=wp.rcNormalPosition.top;gPrefMax=(IsZoomed(gWnd)||(IsIconic(gWnd)&&(wp.flags&WPF_RESTORETOMAXIMIZED)))?1:0;}}RECT r;if(!gPip&&gWnd&&!IsIconic(gWnd)&&!IsZoomed(gWnd)){GetWindowRect(gWnd,&r);gPrefW=r.right-r.left;gPrefH=r.bottom-r.top;}
+  char b[128];snprintf(b,128,"%.3f %d %d %d %d %d",gVol,gPrefW,gPrefH,gPrefX,gPrefY,gPrefMax);HANDLE f=CreateFileW((gData+L"\\prefs.txt").c_str(),GENERIC_WRITE,0,0,CREATE_ALWAYS,0,0);if(f==INVALID_HANDLE_VALUE)return;DWORD n;WriteFile(f,b,(DWORD)strlen(b),&n,0);CloseHandle(f);}
+static void prefsLoad(){if(gData.empty())return;HANDLE f=CreateFileW((gData+L"\\prefs.txt").c_str(),GENERIC_READ,FILE_SHARE_READ,0,OPEN_EXISTING,0,0);if(f==INVALID_HANDLE_VALUE)return;char b[128]={0};DWORD n;ReadFile(f,b,127,&n,0);CloseHandle(f);float v;int w,h,x=0,y=0,mx=-1;if(sscanf(b,"%f %d %d %d %d %d",&v,&w,&h,&x,&y,&mx)>=3){gPrefX=x;gPrefY=y;gPrefMax=mx;if(v>=0&&v<=1)gVol=v;gPrefW=w;gPrefH=h;}}
+static void placeRestore(bool bg,int&show){if(gPrefMax<0)return;WINDOWPLACEMENT wp={sizeof wp};if(!GetWindowPlacement(gWnd,&wp))return;int w=wp.rcNormalPosition.right-wp.rcNormalPosition.left,h=wp.rcNormalPosition.bottom-wp.rcNormalPosition.top;
+  RECT r={gPrefX,gPrefY,gPrefX+w,gPrefY+h};if(!MonitorFromRect(&r,MONITOR_DEFAULTTONULL))return;wp.rcNormalPosition=r;wp.showCmd=SW_HIDE;SetWindowPlacement(gWnd,&wp);
+  if(gPrefMax==1&&!bg&&(show==SW_SHOWNORMAL||show==SW_SHOWDEFAULT||show==SW_SHOW))show=SW_SHOWMAXIMIZED;}
 static bool epOf(const wstring&n,int&sn,int&ep){for(size_t i=0;i+3<n.size();i++){if(n[i]!=L'S'&&n[i]!=L's')continue;size_t j=i+1;int a=0,da=0;while(j<n.size()&&iswdigit(n[j])&&da<3){a=a*10+(n[j]-L'0');j++;da++;}if(!da||j>=n.size()||(n[j]!=L'E'&&n[j]!=L'e'))continue;j++;int b=0,db=0;while(j<n.size()&&iswdigit(n[j])&&db<3){b=b*10+(n[j]-L'0');j++;db++;}if(!db)continue;sn=a;ep=b;return true;}return false;}
 static wstring nextEpisode(const wstring&path){size_t sl=path.find_last_of(L"\\/");if(sl==wstring::npos)return L"";int s0,e0;if(!epOf(path.substr(sl+1),s0,e0))return L"";
   WIN32_FIND_DATAW fd;HANDLE fh=FindFirstFileW((path.substr(0,sl+1)+L"*").c_str(),&fd);if(fh==INVALID_HANDLE_VALUE)return L"";wstring res;
@@ -1273,7 +1279,7 @@ static void updInstall(){
         ok=(INT_PTR)ShellExecuteW(0,L"open",f.c_str(),arg.c_str(),0,SW_SHOWNORMAL)>32;}}
     gUpdBusy=false;PostMessageW(gWnd,ok?WM_APP+9:WM_APP+31,0,0);}).detach();
 }
-static wstring verName(int v){return v<2?wstring(L"1.0"):L"2."+std::to_wstring(v-2);}
+static wstring verName(int v){return v<2?wstring(L"1.0"):L"2."+std::to_wstring(v>=16?v-14:v-2);}
 static std::atomic<int>gChk{0};static std::atomic<ULONGLONG>gChkAt{0};static double gChkHv=0;
 static void updManual(){
   gChkAt=GetTickCount64();gChk=1;SetTimer(gWnd,18,15,0);
@@ -1551,8 +1557,15 @@ static void paint(HDC d,RECT c){
   if(gOffK>0.002){double e=gOffK*gOffK*(3-2*gOffK);drawOffline(d,c,e,GetTickCount64()/1000.0);if(gOffK>0.5)gBtns.clear();}
 }
 static void drawToastLayer(HDC d,const RECT&c0){RECT c=c0;SetBkMode(d,TRANSPARENT);if(gModal&&!gPlayerOn){drawModal(d,c);return;}if(!gPlayerOn)drawMenu(d,c);
+  if(gUndo.on&&!gPlayerOn){
+    int tw=c.right-P(56);if(tw>P(560))tw=P(560);int x=(c.right-tw)/2,y=c.bottom-P(88);long long left=(long long)gUndo.until-(long long)GetTickCount64();if(left<0)left=0;
+    RECT box={x,y,x+tw,y+P(64)};fill(d,box,12,T(0xFFFFFF,0x232327),T(0xFFFFFF,0x232327),T(0xE4E4E7,0x34343A));
+    text(d,wstring(tr(L"Download deleted · ",L"Загрузка удалена · "))+std::to_wstring((left+999)/1000)+tr(L" s",L" с"),{x+P(18),y,x+tw-P(140),y+P(60)},fSmall,FG,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
+    RECT ub={x+tw-P(128),y+P(15),x+tw-P(16),y+P(49)};button(d,ub,tr(L"Undo",L"Отменить"),99,0);
+    if(!gBtns.empty()&&gBtns.back().cmd==99){Btn bt=gBtns.back();gBtns.erase(std::remove_if(gBtns.begin(),gBtns.end(),[](const Btn&q){return q.cmd==99;}),gBtns.end());gBtns.insert(gBtns.begin(),bt);}
+    int bw=(int)((tw-P(32))*left/15000);flat(d,{x+P(16),y+P(58),x+P(16)+bw,y+P(60)},0x161618,0xF2F2F3);}
   if(!gToast.empty()){
-    int tw=c.right-P(56);if(tw>P(560))tw=P(560);double te=1-gToastK;te=te*te*te;int x=(c.right-tw)/2,y=c.bottom-P(88)+(int)(te*P(110));
+    int tw=c.right-P(56);if(tw>P(560))tw=P(560);double te=1-gToastK;te=te*te*te;int x=(c.right-tw)/2,y=c.bottom-P(88)-(gUndo.on?P(72):0)+(int)(te*P(110));
     RECT box={x,y,x+tw,y+P(64)};fill(d,box,12,T(0xFFFFFF,0x232327),T(0xFFFFFF,0x232327),T(0xE4E4E7,0x34343A));
     fill(d,{x+P(16),y+P(20),x+P(40),y+P(44)},12,gToastOk?C(60,165,95):C(220,70,70),gToastOk?C(60,165,95):C(220,70,70));
     text(d,gToastOk?L"✓":L"!",{x+P(16),y+P(19),x+P(40),y+P(43)},fText,RGB(255,255,255),DT_CENTER);
@@ -1754,12 +1767,9 @@ static void fadeAsk(string id,bool open){
   RedrawWindow(gWnd,0,0,RDW_INVALIDATE|RDW_UPDATENOW);
 }
 static void closeAsk(){fadeAsk(gAsk,false);}
-static void deleteDownload(string id,bool withFiles){
-  unhold(id);
-  std::vector<string>files;string dir;
-  {std::lock_guard<std::mutex>l(gMx);for(auto&i:gItems)if(i.gid==id){files=i.files;dir=i.dir;}}
-  closeAsk();removeAnimated(id,gAskTop);
-  {std::lock_guard<std::mutex>l(gMx);gHidden.insert(id);for(size_t k=0;k<gItems.size();k++)if(gItems[k].gid==id){gItems.erase(gItems.begin()+k);break;}}
+static void commitDelete(){
+  if(!gUndo.on)return;gUndo.on=false;KillTimer(gWnd,19);
+  string id=gUndo.id,dir=gUndo.dir;bool withFiles=gUndo.files;std::vector<string>files=gUndo.fl;
   if(isYt(id)){run([id,withFiles]{ytRemove(id,withFiles);});return;}
   if(isTor(id)){run([id,withFiles]{
       std::vector<string>fl;string dr,name;
@@ -1779,6 +1789,23 @@ static void deleteDownload(string id,bool withFiles){
     Sleep(300);
     if(withFiles)eraseDownload(fl,dr,name);
     rpc("saveSession","",r);});
+}
+static void undoDelete(){
+  if(!gUndo.on)return;gUndo.on=false;KillTimer(gWnd,19);string id=gUndo.id;
+  {std::lock_guard<std::mutex>l(gMx);gHidden.erase(id);}
+  if(gUndo.wasActive){if(isYt(id))ytResume(id);else if(isTor(id))run([id]{torCmd("resume\t"+id);});else run([id]{J r;rpc("unpause",Q(id),r);});}
+  InvalidateRect(gWnd,0,FALSE);
+}
+static void deleteDownload(string id,bool withFiles){
+  commitDelete();
+  unhold(id);
+  std::vector<string>files;string dir;bool act=false;
+  {std::lock_guard<std::mutex>l(gMx);for(auto&i:gItems)if(i.gid==id){files=i.files;dir=i.dir;act=i.status=="active"||i.status=="waiting";}}
+  closeAsk();removeAnimated(id,gAskTop);
+  {std::lock_guard<std::mutex>l(gMx);gHidden.insert(id);for(size_t k=0;k<gItems.size();k++)if(gItems[k].gid==id){gItems.erase(gItems.begin()+k);break;}}
+  if(act){if(isYt(id))ytPause(id);else if(isTor(id))run([id]{torCmd("pause\t"+id);});else run([id]{J r;rpc("forcePause",Q(id),r);});}
+  gUndo.on=true;gUndo.id=id;gUndo.dir=dir;gUndo.fl=files;gUndo.files=withFiles;gUndo.wasActive=act;gUndo.until=GetTickCount64()+15000;SetTimer(gWnd,19,200,0);
+  InvalidateRect(gWnd,0,FALSE);
 }
 static void changeZoom(int step);
 static void fadeLayer(const std::function<void()>&change){
@@ -2306,6 +2333,7 @@ static void click(POINT p){
         {wstring nm=w;size_t q=nm.find_last_of(L'\\');if(q!=wstring::npos)nm=nm.substr(q+1);openPlayer(w,nm);}break;}
       case 31:{std::lock_guard<std::mutex>l(gYtUiMx);gYtLang++;if(gYtLang>=(int)gYtLangs.size())gYtLang=-1;}InvalidateRect(gWnd,0,FALSE);break;
       case 30:gSubs=!gSubs;savePrefs();slide(gSubs,setMid(5,22));break;
+      case 99:undoDelete();break;
       case 98:gActors=!gActors;savePrefs();slide(gActors,setMid(6,22));break;
       case 10:pickDir();saveDir();break;
     }
@@ -2461,7 +2489,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_APP+11:{gOffOn=!gOnline;if(gOffOn)gOffStart=GetTickCount64();SetTimer(h,11,16,0);return 0;}
     case WM_APP+10:{wstring*t=(wstring*)l;msg(t->c_str());gToastOk=true;delete t;return 0;}
     case WM_APP+3:{wstring*t=(wstring*)l;msg(t->c_str());delete t;return 0;}
-    case WM_TIMER:if(w==18){RECT c;GetClientRect(h,&c);int st=gChk;ULONGLONG el=GetTickCount64()-gChkAt;if((st==2||st==4)&&el>3000){gChk=0;st=0;}RECT cr;GetClientRect(h,&cr);RECT pr={P(278),cr.bottom-P(52),P(312),cr.bottom-P(18)};POINT mp;GetCursorPos(&mp);ScreenToClient(h,&mp);bool hv=gPanel&&PtInRect(&pr,mp);RECT ir={0,cr.bottom-P(55),P(339),cr.bottom};double was=gChkHv;gChkHv+=((hv?1.0:0.0)-gChkHv)*0.2;if(fabs(gChkHv-(hv?1.0:0.0))<0.02)gChkHv=hv?1.0:0.0;if(!gPanel){KillTimer(h,18);gChkHv=0;return 0;}if(st!=0||was!=gChkHv||el<3200)InvalidateRect(h,&ir,FALSE);return 0;}if(w==17){KillTimer(h,17);wchar_t b[64];if(GetWindowTextW(gSearch,b,64)>=2)PostMessageW(h,WM_APP+17,0,0);return 0;}if(w==16){static ULONGLONG lt=0;ULONGLONG nw=GetTickCount64();double dt=lt&&nw-lt<100?(nw-lt)/1000.0:0.016;lt=nw;gDiscPosD+=(gDiscTarget-gDiscPosD)*(1-exp(-dt*15));if(fabs(gDiscTarget-gDiscPosD)<0.5){gDiscPosD=gDiscTarget;KillTimer(h,16);lt=0;}gDiscScroll=(int)floor(gDiscPosD+0.5);InvalidateRect(h,0,FALSE);UpdateWindow(h);return 0;}if(w==14){static ULONGLONG lt=0;ULONGLONG nw=GetTickCount64();double dt=lt&&nw-lt<200?(nw-lt)/1000.0:0.016;lt=nw;gMenuK+=(gMenuOn?1:-1)*dt/0.15;if(gMenuK>=1){gMenuK=1;if(gMenuOn){KillTimer(h,14);lt=0;}}if(gMenuK<=0){gMenuK=0;if(!gMenuOn){KillTimer(h,14);lt=0;}}gToastFrame=true;InvalidateRect(h,0,FALSE);UpdateWindow(h);return 0;}
+    case WM_TIMER:if(w==19){if(!gUndo.on){KillTimer(h,19);return 0;}if(GetTickCount64()>=gUndo.until)commitDelete();InvalidateRect(h,0,FALSE);return 0;}if(w==18){RECT c;GetClientRect(h,&c);int st=gChk;ULONGLONG el=GetTickCount64()-gChkAt;if((st==2||st==4)&&el>3000){gChk=0;st=0;}RECT cr;GetClientRect(h,&cr);RECT pr={P(278),cr.bottom-P(52),P(312),cr.bottom-P(18)};POINT mp;GetCursorPos(&mp);ScreenToClient(h,&mp);bool hv=gPanel&&PtInRect(&pr,mp);RECT ir={0,cr.bottom-P(55),P(339),cr.bottom};double was=gChkHv;gChkHv+=((hv?1.0:0.0)-gChkHv)*0.2;if(fabs(gChkHv-(hv?1.0:0.0))<0.02)gChkHv=hv?1.0:0.0;if(!gPanel){KillTimer(h,18);gChkHv=0;return 0;}if(st!=0||was!=gChkHv||el<3200)InvalidateRect(h,&ir,FALSE);return 0;}if(w==17){KillTimer(h,17);wchar_t b[64];if(GetWindowTextW(gSearch,b,64)>=2)PostMessageW(h,WM_APP+17,0,0);return 0;}if(w==16){static ULONGLONG lt=0;ULONGLONG nw=GetTickCount64();double dt=lt&&nw-lt<100?(nw-lt)/1000.0:0.016;lt=nw;gDiscPosD+=(gDiscTarget-gDiscPosD)*(1-exp(-dt*15));if(fabs(gDiscTarget-gDiscPosD)<0.5){gDiscPosD=gDiscTarget;KillTimer(h,16);lt=0;}gDiscScroll=(int)floor(gDiscPosD+0.5);InvalidateRect(h,0,FALSE);UpdateWindow(h);return 0;}if(w==14){static ULONGLONG lt=0;ULONGLONG nw=GetTickCount64();double dt=lt&&nw-lt<200?(nw-lt)/1000.0:0.016;lt=nw;gMenuK+=(gMenuOn?1:-1)*dt/0.15;if(gMenuK>=1){gMenuK=1;if(gMenuOn){KillTimer(h,14);lt=0;}}if(gMenuK<=0){gMenuK=0;if(!gMenuOn){KillTimer(h,14);lt=0;}}gToastFrame=true;InvalidateRect(h,0,FALSE);UpdateWindow(h);return 0;}
       if(w==15){wchar_t buf[2048]={0};GetWindowTextW(gEdit,buf,2048);wstring t=buf;while(!t.empty()&&iswspace(t.back()))t.pop_back();size_t a=0;while(a<t.size()&&iswspace(t[a]))a++;t=t.substr(a);
         bool same;{std::lock_guard<std::mutex>l(gHintMx);same=t==gHintFor;if(!same){gHintFor=t;gHint.clear();}}
         if(!same&&(t.compare(0,7,L"http://")==0||t.compare(0,8,L"https://")==0||t.compare(0,8,L"magnet:?")==0)){wstring u=t;probeAsync(u,[u](const wstring&r){std::lock_guard<std::mutex>l(gHintMx);if(gHintFor==u)gHint=r;});}
@@ -2535,7 +2563,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
       if(gPage!=1&&gInfoId.empty()&&gYtUrl.empty()&&gAsk.empty()&&!gPanel&&!gPlayerOn){if(fabs(gDiscPosD-gDiscScroll)>2)gDiscPosD=gDiscScroll;gDiscTarget-=GET_WHEEL_DELTA_WPARAM(w)/1.5;if(gDiscTarget<0)gDiscTarget=0;if(gDiscTarget>gDiscMax)gDiscTarget=gDiscMax;runScroll();return 0;}
       if(!gInfoId.empty()){if(fabs(gInfoPosD-gInfoScroll)>2)gInfoPosD=gInfoScroll;gInfoTarget-=GET_WHEEL_DELTA_WPARAM(w)/1.5;if(gInfoTarget<0)gInfoTarget=0;if(gInfoTarget>gInfoMax)gInfoTarget=gInfoMax;runScroll();return 0;}gScroll-=GET_WHEEL_DELTA_WPARAM(w)/2;InvalidateRect(h,0,FALSE);return 0;
     case WM_DROPFILES:{HDROP dr=(HDROP)w;UINT n=DragQueryFileW(dr,0xFFFFFFFF,0,0);for(UINT i=0;i<n;i++){wchar_t f[MAX_PATH];if(DragQueryFileW(dr,i,f,MAX_PATH)){wstring s=f;if(s.size()>8&&!_wcsicmp(s.c_str()+s.size()-8,L".torrent"))addTorrent(f);}}DragFinish(dr);return 0;}
-    case WM_DESTROY:tray(NIM_DELETE);PostQuitMessage(0);return 0;
+    case WM_DESTROY:prefsSave();tray(NIM_DELETE);PostQuitMessage(0);return 0;
   }
   return DefWindowProcW(h,m,w,l);
 }
@@ -2563,18 +2591,19 @@ int WINAPI wWinMain(HINSTANCE hi,HINSTANCE,PWSTR,int show){
   if(!startEngine()){MessageBoxW(0,L"Could not start the download engine. Your antivirus may have blocked it.",L"VTorrent",MB_ICONERROR);return 1;}
   makeFonts();
   gTaskbar=RegisterWindowMessageW(L"TaskbarCreated");WNDCLASSW wc={0};wc.lpfnWndProc=proc;wc.hInstance=hi;wc.lpszClassName=L"LoaderWnd";wc.hCursor=LoadCursor(0,IDC_ARROW);wc.hIcon=appIcon(GetSystemMetrics(SM_CXICON));RegisterClassW(&wc);
+  noThrottle(GetCurrentProcess());
   prefsLoad();int ww=(int)(960*gDpi),wh=(int)(720*gDpi);if(gPrefW>=(int)(840*gDpi)&&gPrefH>=(int)(540*gDpi)&&gPrefW<=GetSystemMetrics(SM_CXSCREEN)&&gPrefH<=GetSystemMetrics(SM_CYSCREEN)){ww=gPrefW;wh=gPrefH;}
   gWnd=CreateWindowExW(0,wc.lpszClassName,L"VTorrent",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,(GetSystemMetrics(SM_CXSCREEN)-ww)/2,(GetSystemMetrics(SM_CYSCREEN)-wh)/2,ww,wh,0,0,hi,0);
   
-  gEdit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,0,0,10,10,gWnd,0,hi,0);
+  gEdit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_AUTOHSCROLL,0,0,10,10,gWnd,0,hi,0);
   gEditProc=(WNDPROC)SetWindowLongPtrW(gEdit,GWLP_WNDPROC,(LONG_PTR)editProc);
-  gSearch=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,0,0,10,10,gWnd,0,hi,0);
+  gSearch=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_AUTOHSCROLL,0,0,10,10,gWnd,0,hi,0);
   SetWindowLongPtrW(gSearch,GWLP_WNDPROC,(LONG_PTR)editProc);SendMessageW(gSearch,WM_SETFONT,(WPARAM)fSmall,TRUE);SendMessageW(gSearch,EM_SETLIMITTEXT,200,0);
   SendMessageW(gEdit,WM_SETFONT,(WPARAM)fText,TRUE);SendMessageW(gEdit,EM_SETLIMITTEXT,8000,0);
   InvalidateRect(gEdit,0,TRUE);
   RECT c;GetClientRect(gWnd,&c);SendMessageW(gWnd,WM_SIZE,0,MAKELPARAM(c.right,c.bottom));
   SendMessageW(gWnd,WM_SETICON,ICON_BIG,(LPARAM)appIcon(GetSystemMetrics(SM_CXICON)));SendMessageW(gWnd,WM_SETICON,ICON_SMALL,(LPARAM)appIcon(GetSystemMetrics(SM_CXSMICON)));
-  std::thread(followLoop).detach();std::thread(updLoop).detach();{wstring vf=gData+L"\\lastver.txt";if(atoi(readFile(vf).c_str())<APP_VERSION){gModal=1;writeFile(vf,std::to_string(APP_VERSION));}}showEdit();applyTheme();RegisterDragDrop(gWnd,&gDrop);ShowWindow(gWnd,bg?SW_HIDE:show);if(bg)tray(NIM_ADD);
+  std::thread(followLoop).detach();std::thread(updLoop).detach();{wstring vf=gData+L"\\lastver.txt";if(atoi(readFile(vf).c_str())<APP_VERSION){gModal=1;writeFile(vf,std::to_string(APP_VERSION));}}applyTheme();RegisterDragDrop(gWnd,&gDrop);placeRestore(bg,show);ShowWindow(gWnd,bg?SW_HIDE:show);UpdateWindow(gWnd);showEdit();if(bg)tray(NIM_ADD);
   std::thread([]{int bad=0;bool state=true;while(gRun){
       bool ok=netOk();if(ok)bad=0;else bad++;bool now=ok||bad<2;
       if(now!=state){state=now;gOnline=now;PostMessageW(gWnd,WM_APP+11,0,0);}
@@ -2589,7 +2618,7 @@ int WINAPI wWinMain(HINSTANCE hi,HINSTANCE,PWSTR,int show){
       if(event.wParam=='V'&&event.hwnd!=gEdit){SetFocus(gEdit);SendMessageW(gEdit,WM_PASTE,0,0);continue;}
       if(event.wParam=='A'&&event.hwnd==gEdit){SendMessageW(gEdit,EM_SETSEL,0,-1);continue;}}
     TranslateMessage(&event);DispatchMessageW(&event);}
-  gRun=false;t.join();{std::lock_guard<std::mutex>l(gJobMx);gQuit=true;}gJobCv.notify_one();jobs.join();
+  commitDelete();gRun=false;t.join();{std::lock_guard<std::mutex>l(gJobMx);gQuit=true;}gJobCv.notify_one();jobs.join();
   torQuit();J r;rpc("saveSession","",r);rpc("forceShutdown","",r);
   if(WaitForSingleObject(gProc,5000)!=WAIT_OBJECT_0)TerminateProcess(gProc,0);
   for(auto&f:gCtl)hideFile(f);
