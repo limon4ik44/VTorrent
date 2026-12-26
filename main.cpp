@@ -1136,9 +1136,34 @@ static void checkSpecs(const Card&c){
     if(ck&&cpu*10<mc*13){put(tr(L"~ Will lag",L"~ Будет лагать"),1);return;}
     put(tr(L"✓ Will run",L"✓ Потянет"),3);}).detach();
 }
+static string seriesBase(const string&title){
+  string t=lowered(title);size_t z;while((z=t.find("\xE2\x80\x99"))!=string::npos)t.replace(z,3,"'");
+  for(auto k:{"assassin's creed","call of duty","need for speed","grand theft auto","red dead","far cry","resident evil","the witcher","the elder scrolls","fallout","battlefield","dark souls","mafia","metro","hitman","tomb raider","doom","god of war","spider-man","portal","left 4 dead","half-life","dying light","borderlands","just cause","watch dogs","watch_dogs","mass effect","dragon age","total war","civilization","sniper elite","farming simulator","euro truck simulator","the sims","rainbow six","ghost recon","splinter cell","forza","far cry","prince of persia","silent hill","metal gear","final fantasy","mortal kombat","tekken","fifa","nba 2k","wwe 2k","the last of us","horizon","uncharted","the forest","subnautica","bioshock","crysis","stalker","s.t.a.l.k.e.r","serious sam","the evil within","dead space","dead island","saints row","sleeping dogs","hollow knight","hades"})if(t.find(k)!=string::npos)return k;
+  size_t p=t.find(':');if(p!=string::npos&&p>2)t=t.substr(0,p);p=t.find(" - ");if(p!=string::npos&&p>2)t=t.substr(0,p);
+  for(;;){while(!t.empty()&&t.back()==' ')t.pop_back();size_t sp=t.find_last_of(' ');if(sp==string::npos)break;string w=t.substr(sp+1);bool num=!w.empty(),rom=!w.empty();for(char ch:w){if(!isdigit((unsigned char)ch))num=false;if(!strchr("ivx",ch))rom=false;}
+    if(num||rom||w=="remastered"||w=="redux")t=t.substr(0,sp);else break;}
+  return t;
+}
+static void loadGameSeries(const Card&c){
+  wstring name=c.title,img=c.img;
+  std::thread([name,img]{
+    string base=seriesBase(U(name)),want=plainName(base);if(want.size()<3)return;
+    string u=U(img);size_t q=u.find("/apps/");int self=q==string::npos?0:atoi(u.c_str()+q+6);
+    std::vector<std::pair<int,string>>found;std::set<int>ids;std::set<string>names={plainName(U(name))};
+    auto add=[&](int id,const string&nm){
+      if(id<=0||id==self||nm.empty())return;string pl=plainName(nm);if(pl.find(want)==string::npos)return;
+      string lw=lowered(nm);for(auto k:{"upgrade","deluxe","soundtrack","dlc","season pass","pre-purchase","pre-order","preorder","bonus","demo","artbook","art book","expansion","bundle","supporter","ultimate edition","collector","playtest"," pack","server","benchmark"," kit","trailer"})if(lw.find(k)!=string::npos)return;
+      if(!ids.insert(id).second||!names.insert(pl).second)return;found.push_back({id,nm});};
+    string b;
+    if(httpGet(L"https://store.steampowered.com/search/results/?json=1&category1=998&count=50&l=english&cc=us&term="+urlEncW(W(base)),b)){J j=jsonOf(b);for(auto&it:j["items"].a){string lg=it["logo"].s;size_t p=lg.find("apps");if(p==string::npos)continue;p+=4;while(p<lg.size()&&!isdigit((unsigned char)lg[p]))p++;add(atoi(lg.c_str()+p),it["name"].s);}}
+    if(found.empty()&&httpGet(L"https://store.steampowered.com/api/storesearch/?l=english&cc=us&term="+urlEncW(W(base)),b)){J j=jsonOf(b);for(auto&it:j["items"].a)add(atoi(it["id"].s.c_str()),it["name"].s);}
+    if(found.empty())return;std::sort(found.begin(),found.end());if(found.size()>24)found.resize(24);
+    std::vector<Card>v;for(auto&f:found){Card x;x.title=W(f.second);x.kind=1;x.sub=kindSub(1,L"");string a="https://cdn.cloudflare.steamstatic.com/steam/apps/"+std::to_string(f.first);x.img=W(a+"/library_600x900.jpg");x.img2=W(a+"/header.jpg");v.push_back(x);}
+    {std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title!=name||gDet.kind!=1)return;gFran=v;}PostMessageW(gWnd,WM_APP+16,0,0);}).detach();
+}
 static void openCard(const Card&c){
   {std::lock_guard<std::mutex>l(gDiscMx);gDet=c;gDetOn=true;gDiscScroll=0;gDiscTarget=0;gSimilar.clear();gFran.clear();gSeasonCnt.clear();gSeason=0;gEp=0;gSpec.clear();}
-  loadTors(c.title,c.kind,L"");if(c.kind==1)checkSpecs(c);
+  loadTors(c.title,c.kind,L"");if(c.kind==1){checkSpecs(c);loadGameSeries(c);}
   if(c.kind!=1){wstring name=c.title;string selfId=c.id;int kd=c.kind;std::thread([name,selfId,kd]{
       wstring base=name;size_t p=base.find(L':');if(p!=wstring::npos&&p>2)base=base.substr(0,p);p=base.find(L" - ");if(p!=wstring::npos&&p>2)base=base.substr(0,p);
       for(;;){while(!base.empty()&&base.back()==L' ')base.pop_back();size_t sp=base.find_last_of(L' ');if(sp==wstring::npos)break;wstring last=base.substr(sp+1),lw=last;for(auto&ch:lw)ch=towlower(ch);bool num=!last.empty();for(wchar_t ch:last)if(!iswdigit(ch))num=false;bool rom=true;for(wchar_t ch:last)if(!wcschr(L"IVXivx",ch))rom=false;
@@ -1295,17 +1320,17 @@ static void drawDiscover(HDC d,RECT c){
     if(cd.kind==1){wstring sp;int lv;{std::lock_guard<std::mutex>l(gDiscMx);sp=gSpec;lv=gSpecLv;}if(!sp.empty()){wstring sb=subOf(cd)+L"  ·  ";SelectObject(d,fSmall);SIZE sz;GetTextExtentPoint32W(d,sb.c_str(),(int)sb.size(),&sz);int x=m+pw+P(22);text(d,sb,{x,py+P(40),c.right-m,py+P(64)},fSmall,DIM,DT_LEFT|DT_SINGLELINE);text(d,sp,{x+sz.cx,py+P(40),c.right-m,py+P(64)},fSmall,lv==2?RGB(226,84,84):lv==1?RGB(214,150,40):lv==3?RGB(52,168,96):DIM,DT_LEFT|DT_END_ELLIPSIS|DT_SINGLELINE);}}
     text(d,tr(L"Torrents",L"Торренты"),{m+pw+P(22),py+P(80),c.right-m,py+P(104)},fSmall,DIM,DT_LEFT|DT_SINGLELINE);
     int ly=py+ph+P(24);int rowH=P(58);
-    std::vector<int>sc;int cs,ce;std::vector<Card>sim,fr;{std::lock_guard<std::mutex>l(gDiscMx);sc=gSeasonCnt;cs=gSeason;ce=gEp;sim=gSimilar;fr=gFran;}
+    std::vector<int>sc;int cs,ce;std::vector<Card>sim,fr;{std::lock_guard<std::mutex>l(gDiscMx);auto dead=[](const wstring&u){auto q=gImgs.find(u);return q!=gImgs.end()&&!q->second;};if(cd.kind==1)gFran.erase(std::remove_if(gFran.begin(),gFran.end(),[&](const Card&x){return dead(x.img)&&dead(x.img2);}),gFran.end());sc=gSeasonCnt;cs=gSeason;ce=gEp;sim=gSimilar;fr=gFran;}
     button(d,{m+pw+P(22),py+P(108),m+pw+P(22)+P(120),py+P(142)},tr(L"Trailer",L"Трейлер"),88,0);
     if(cd.kind==2){bool fo=isFollowed(cd.title);button(d,{m+pw+P(22)+P(130),py+P(108),m+pw+P(22)+P(130)+P(170),py+P(142)},fo?tr(L"Following ✓",L"Слежу ✓"):tr(L"Follow new episodes",L"Следить за сериями"),89,fo?1:0);}
-    int simW=P(112),simH=simW*3/2,blk=P(48)+simH+P(56)+P(16),simBlock=(sim.empty()?0:blk)+(fr.empty()?0:blk);
-    auto rowDraw=[&](int y,const wchar_t*ttl,const std::vector<Card>&vv,char tg){text(d,ttl,{m,y,c.right-m,y+P(32)},fText,FG,DT_LEFT|DT_VCENTER|DT_SINGLELINE);int gp2=P(16),n2=std::min((int)vv.size(),std::max(1,(int)((c.right-2*m+gp2)/(simW+gp2))));for(int i=0;i<n2;i++){int x=m+i*(simW+gp2);drawCard(d,{x,y+P(40),x+simW,y+P(40)+simH+P(52)},vv[i],90,std::string(1,tg)+std::to_string(i));}};
-    auto drawSim=[&](int y){if(!fr.empty()){rowDraw(y,tr(L"Franchise",L"Франшиза"),fr,'f');y+=blk;}if(!sim.empty())rowDraw(y,tr(L"Similar",L"Похожее"),sim,'s');};
+    int simW=P(112),simH=simW*3/2,blk=P(48)+simH+P(56)+P(16),gp2=P(16),perRow=std::max(1,(int)((c.right-2*m+gp2)/(simW+gp2))),frRows=cd.kind==1?((int)fr.size()+perRow-1)/perRow:1,frBlk=blk+(frRows-1)*(simH+P(62)),simBlock=(sim.empty()?0:blk)+(fr.empty()?0:frBlk);
+    auto rowDraw=[&](int y,const wchar_t*ttl,const std::vector<Card>&vv,char tg){text(d,ttl,{m,y,c.right-m,y+P(32)},fText,FG,DT_LEFT|DT_VCENTER|DT_SINGLELINE);int n2=(tg=='f'&&cd.kind==1)?(int)vv.size():std::min((int)vv.size(),perRow);for(int i=0;i<n2;i++){int x=m+(i%perRow)*(simW+gp2),yy=y+P(40)+(i/perRow)*(simH+P(62));if(yy>c.bottom)break;drawCard(d,{x,yy,x+simW,yy+simH+P(52)},vv[i],90,std::string(1,tg)+std::to_string(i));}};
+    auto drawSim=[&](int y){if(!fr.empty()){rowDraw(y,cd.kind==1?tr(L"Game series",L"Серия игр"):tr(L"Franchise",L"Франшиза"),fr,'f');y+=frBlk;}if(!sim.empty())rowDraw(y,tr(L"Similar",L"Похожее"),sim,'s');};
     if(cd.kind==2&&sc.size()>1){wstring lb=cs?(wstring(tr(L"Season ",L"Сезон "))+std::to_wstring(cs)+(ce?wstring(tr(L" · Ep ",L" · Серия "))+std::to_wstring(ce):L"")):wstring(tr(L"Seasons & episodes",L"Сезоны и серии"));
       button(d,{c.right-m-P(210),py+P(74),c.right-m,py+P(108)},lb.c_str(),86,0);}
     if(st==1)drawCenterMsg(d,c,ly-P(40),tr(L"Searching torrents…",L"Ищем торренты…"),false);
     else if(st==3)drawCenterMsg(d,c,ly-P(40),tr(L"Could not reach the torrent index. Check your internet or VPN.",L"Не удалось получить торренты. Проверьте интернет или VPN."),true);
-    else if(tors.empty()){drawCenterMsg(d,c,ly-P(40),tr(L"No torrents found for this title.",L"Торрентов для этого названия не найдено."),false);if(simBlock>0){gDiscMax=0;drawSim(ly+P(110));}}
+    else if(tors.empty()){drawCenterMsg(d,c,ly-P(40),tr(L"No torrents found for this title.",L"Торрентов для этого названия не найдено."),false);if(simBlock>0){gDiscMax=std::max(0,(int)(ly+P(110)+simBlock-c.bottom));if(gDiscScroll>gDiscMax)gDiscScroll=gDiscMax;if(gDiscTarget>gDiscMax)gDiscTarget=gDiscMax;gScRect={0,ly+P(100),c.right,c.bottom};int saved=SaveDC(d);IntersectClipRect(d,0,ly+P(100),c.right,c.bottom);drawSim(ly+P(110)-gDiscScroll);RestoreDC(d,saved);}}
     else{int total=(int)tors.size()*rowH+simBlock,view=c.bottom-ly-P(10);gDiscMax=std::max(0,total-view);if(gDiscScroll>gDiscMax)gDiscScroll=gDiscMax;if(gDiscTarget>gDiscMax)gDiscTarget=gDiscMax;
       gScRect={0,ly,c.right,c.bottom};int saved=SaveDC(d);IntersectClipRect(d,0,ly,c.right,c.bottom);
       for(size_t k=0;k<tors.size();k++){int y=ly+(int)k*rowH-gDiscScroll;if(y>c.bottom||y+rowH<ly)continue;auto&t=tors[k];
