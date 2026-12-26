@@ -1114,8 +1114,8 @@ static void checkSpecs(const Card&c){
   wstring title=c.title,img=c.img;
   std::thread([title,img]{
     auto put=[&](const wstring&t,int lv){{std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title!=title||gDet.kind!=1)return;gSpec=t;gSpecLv=lv;}PostMessageW(gWnd,WM_APP+16,0,0);};
-    put(tr(L"Checking your PC…",L"Проверяем твой ноутбук…"),0);
-    wstring unknown=tr(L"Could not check your PC",L"Не удалось проверить ноутбук");
+    put(tr(L"Checking…",L"Проверяем…"),0);
+    wstring unknown=tr(L"Unknown",L"Не проверить");
     string id,u=U(img),b;size_t p=u.find("/apps/");if(p!=string::npos)id=std::to_string(atoi(u.c_str()+p+6));
     string mn=builtinReq(U(title)),rc;
     if(mn.empty()){
@@ -1126,15 +1126,15 @@ static void checkSpecs(const Card&c){
     MEMORYSTATUSEX ms={sizeof ms};GlobalMemoryStatusEx(&ms);int ram=(int)((ms.ullTotalPhys+(1ULL<<30)-1)>>30);wstring gn;int gpu=ownGpu(gn);
     int mr=reqRam(mn),mg=reqGpu(mn);if(mn.empty()||(!mr&&!mg)){put(unknown,0);return;}
     wstring cn;int cpu=ownCpu(cn);int mc=cpuScore(reqLine(mn,"Processor:"),false,0);bool ck=cpu&&mc;
-    bool gk=mg&&gpu;wstring tail=gn.empty()?L"":L"  ·  "+gn;if(!cn.empty())tail+=L"  ·  "+cn;
-    if(mr&&ram<mr){put(wstring(tr(L"✗ Won't run: needs ",L"✗ Не потянет: нужно "))+std::to_wstring(mr)+tr(L" GB of RAM",L" ГБ ОЗУ"),2);return;}
-    if(ck&&cpu*10<mc*9){put(tr(L"✗ Won't run: weak processor",L"✗ Не потянет: слабый процессор")+tail,2);return;}
-    if(!gk){put(wstring(tr(L"Graphics card could not be compared",L"Видеокарту сравнить не удалось"))+tail,0);return;}
-    if(gpu<mg){put(tr(L"✗ Won't run: weak graphics card",L"✗ Не потянет: слабая видеокарта")+tail,2);return;}
+    bool gk=mg&&gpu;
+    if(mr&&ram<mr){put(tr(L"✗ Won't run · RAM",L"✗ Не потянет · ОЗУ"),2);return;}
+    if(ck&&cpu*10<mc*9){put(tr(L"✗ Won't run · processor",L"✗ Не потянет · процессор"),2);return;}
+    if(!gk){put(unknown,0);return;}
+    if(gpu<mg){put(tr(L"✗ Won't run · graphics",L"✗ Не потянет · видеокарта"),2);return;}
     int rg=reqGpu(rc);bool high=gpu*10>=mg*16||(rg&&gpu>=rg&&gpu*10>=mg*13);
-    if(!high){put(tr(L"~ Low settings at 720p only",L"~ Только низкие настройки и 720p")+tail,1);return;}
-    if(ck&&cpu*10<mc*13){put(tr(L"~ Processor is at its limit, expect lag",L"~ Процессор на пределе, будут лаги")+tail,1);return;}
-    put(tr(L"✓ Should run well",L"✓ Должна идти нормально")+tail,3);}).detach();
+    if(!high){put(tr(L"~ Low, 720p",L"~ Только минималки"),1);return;}
+    if(ck&&cpu*10<mc*13){put(tr(L"~ Will lag",L"~ Будет лагать"),1);return;}
+    put(tr(L"✓ Will run",L"✓ Потянет"),3);}).detach();
 }
 static void openCard(const Card&c){
   {std::lock_guard<std::mutex>l(gDiscMx);gDet=c;gDetOn=true;gDiscScroll=0;gDiscTarget=0;gSimilar.clear();gFran.clear();gSeasonCnt.clear();gSeason=0;gEp=0;gSpec.clear();}
