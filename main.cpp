@@ -901,6 +901,11 @@ static void parseSteam(const J&arr,std::vector<Card>&out,std::set<wstring>&seen)
   for(auto&it:arr.a){string id=it["id"].s,nm=it["name"].s;if(id.empty()||nm.empty())continue;wstring t=W(nm);{wstring lw=t;for(auto&ch:lw)ch=towlower(ch);bool bad=false;for(auto k:{L"upgrade",L"deluxe",L"soundtrack",L"dlc",L"season pass",L"pre-purchase",L"pre-order",L"preorder",L"bonus",L"demo",L"artbook",L"expansion",L"bundle",L"supporter",L"ultimate edition",L"collector",L"playtest"})if(lw.find(k)!=wstring::npos)bad=true;if(bad)continue;}if(!seen.insert(t).second)continue;
     Card c;c.title=t;c.kind=1;c.sub=kindSub(1,L"");c.img=L"https://cdn.cloudflare.steamstatic.com/steam/apps/"+W(id)+L"/library_600x900.jpg";c.img2=L"https://cdn.cloudflare.steamstatic.com/steam/apps/"+W(id)+L"/header.jpg";out.push_back(c);}
 }
+static void popularGames(std::vector<Card>&out,std::set<wstring>&seen){
+  static const std::pair<int,const wchar_t*>G0[]={{271590,L"Grand Theft Auto V"},{730,L"Counter-Strike 2"},{284160,L"BeamNG.drive"},{1174180,L"Red Dead Redemption 2"},{1091500,L"Cyberpunk 2077"},{1245620,L"ELDEN RING"},{292030,L"The Witcher 3: Wild Hunt"},{1551360,L"Forza Horizon 5"},{252490,L"Rust"},{1086940,L"Baldur's Gate 3"},{570,L"Dota 2"},{578080,L"PUBG: BATTLEGROUNDS"},{413150,L"Stardew Valley"},{105600,L"Terraria"},{4000,L"Garry's Mod"},{550,L"Left 4 Dead 2"},{620,L"Portal 2"},{227300,L"Euro Truck Simulator 2"},{1593500,L"God of War"},{1817070,L"Marvel's Spider-Man Remastered"},{489830,L"The Elder Scrolls V: Skyrim Special Edition"},{377160,L"Fallout 4"},{892970,L"Valheim"},{1326470,L"Sons Of The Forest"},{264710,L"Subnautica"},{381210,L"Dead by Daylight"},{359550,L"Tom Clancy's Rainbow Six Siege"},{814380,L"Sekiro: Shadows Die Twice"},{367520,L"Hollow Knight"},{1145360,L"Hades"}};
+  const int n=(int)(sizeof G0/sizeof G0[0]);SYSTEMTIME st;GetLocalTime(&st);int off=(st.wMonth*31+st.wDay)%n;
+  for(int i=0;i<n;i++){auto&e=G0[(i+off)%n];wstring t=e.second;if(!seen.insert(t).second)continue;Card c;c.title=t;c.kind=1;c.sub=kindSub(1,L"");c.img=L"https://cdn.cloudflare.steamstatic.com/steam/apps/"+std::to_wstring(e.first)+L"/library_600x900.jpg";out.push_back(c);}
+}
 static void parseTv(const J&show,std::vector<Card>&out,std::set<wstring>&seen){
   string nm=show["name"].s;if(nm.empty())return;{string lg=show["language"].s;if(lg=="Japanese"||lg=="Korean"||lg=="Chinese")return;for(auto&gn:show["genres"].a)if(gn.s=="Anime")return;}wstring t=W(nm);if(!seen.insert(t).second)return;
   Card c;c.title=t;c.kind=2;c.sub=kindSub(2,yearOf(show["premiered"].s));c.img=W(show["image"]["medium"].s);c.rating=atof(show["rating"]["average"].s.c_str());out.push_back(c);
@@ -930,11 +935,13 @@ static void loadHome(int cat){
     if(ok){}
     else if(cat==0){if(httpGet(L"https://itunes.apple.com/us/rss/topmovies/limit=24/json",b)){J j=jsonOf(b);for(auto&e:j["feed"]["entry"].a){string nm=e["im:name"]["label"].s;if(nm.empty())continue;wstring t=W(nm);if(!seen.insert(t).second)continue;
           Card c;c.title=t;c.kind=0;c.sub=kindSub(0,yearOf(e["im:releaseDate"]["label"].s));if(!e["im:image"].a.empty()){wstring u=W(e["im:image"].a.back()["label"].s);size_t p=u.find(L"170x170");if(p!=wstring::npos)u.replace(p,7,L"340x500");c.img=u;}out.push_back(c);}ok=!out.empty();}}
-    else if(cat==1){if(httpGet(L"https://store.steampowered.com/api/featuredcategories?cc=us&l=english",b)){J j=jsonOf(b);parseSteam(j["top_sellers"]["items"],out,seen);parseSteam(j["new_releases"]["items"],out,seen);if(out.size()>24)out.resize(24);ok=!out.empty();}}
+    else if(cat==1){if(httpGet(L"https://store.steampowered.com/api/featuredcategories?cc=us&l=english",b)){J j=jsonOf(b);popularGames(out,seen);parseSteam(j["top_sellers"]["items"],out,seen);parseSteam(j["new_releases"]["items"],out,seen);ok=true;}
+      if(!ok){popularGames(out,seen);ok=true;}}
     else{SYSTEMTIME st;GetLocalTime(&st);wchar_t d[16];swprintf(d,16,L"%04d-%02d-%02d",st.wYear,st.wMonth,st.wDay);
       if(httpGet(wstring(L"https://api.tvmaze.com/schedule/web?date=")+d,b)){J j=jsonOf(b);for(auto&e:j.a)parseTv(e["_embedded"]["show"],out,seen);}
       if(out.size()<12&&httpGet(wstring(L"https://api.tvmaze.com/schedule?country=US&date=")+d,b)){J j=jsonOf(b);for(auto&e:j.a)parseTv(e["show"],out,seen);}
       if(out.size()>24)out.resize(24);ok=!out.empty();}
+    if(cat==1)for(auto&c:out)c.img2.clear();
     {std::lock_guard<std::mutex>l(gDiscMx);gHome[cat]=out;gHomeState[cat]=ok?2:3;}PostMessageW(gWnd,WM_APP+16,0,0);
     if(cat!=1&&ok)for(size_t i=0;i<out.size();i++){if(out[i].rating>0)continue;string id=out[i].id;wstring ttl=out[i].title;
       if(id.empty()){wstring lq=ttl;for(auto&ch:lq)ch=towlower(ch);wstring first=lq.substr(0,1);if(!iswalnum(first[0]))first=L"x";string bb;if(httpGet(L"https://v3.sg.media-imdb.com/suggestion/"+first+L"/"+urlEncW(lq)+L".json",bb)){J j=jsonOf(bb);for(auto&it:j["d"].a){string q=it["qid"].s,x=it["id"].s;if(x.compare(0,2,"tt")==0&&!q.empty()&&q.find("videoGame")==string::npos){id=x;break;}}}}
@@ -1022,7 +1029,7 @@ static void loadTors(wstring name,int kind,wstring suffix){
     {std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name&&gDet.kind==kind){gTors=out;gTorState=ok?2:3;}}PostMessageW(gWnd,WM_APP+16,0,0);}).detach();
 }
 static wstring epSuffix(){if(!gSeason)return L"";wchar_t b[24];if(gEp)swprintf(b,24,L" S%02dE%02d",gSeason,gEp);else swprintf(b,24,L" S%02d",gSeason);return b;}
-static wstring gSpec;static bool gSpecBad=false;
+static wstring gSpec;static int gSpecLv=0;
 static string lowered(string x){for(auto&c:x)c=(char)tolower((unsigned char)c);for(auto k:{"(tm)","(r)","\xE2\x84\xA2","\xC2\xAE"}){size_t z;while((z=x.find(k))!=string::npos)x.erase(z,strlen(k));}size_t z;while((z=x.find("  "))!=string::npos)x.erase(z,1);return x;}
 static int gpuScore(const string&text,bool own){
   static const std::pair<const char*,int>T[]={
@@ -1068,20 +1075,23 @@ static int reqGpu(const string&html){
 static void checkSpecs(const Card&c){
   wstring title=c.title,img=c.img;
   std::thread([title,img]{
-    auto put=[&](const wstring&t,bool bad){{std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title!=title||gDet.kind!=1)return;gSpec=t;gSpecBad=bad;}PostMessageW(gWnd,WM_APP+16,0,0);};
-    put(tr(L"Checking your PC…",L"Проверяем твой ноутбук…"),false);
+    auto put=[&](const wstring&t,int lv){{std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title!=title||gDet.kind!=1)return;gSpec=t;gSpecLv=lv;}PostMessageW(gWnd,WM_APP+16,0,0);};
+    put(tr(L"Checking your PC…",L"Проверяем твой ноутбук…"),0);
     wstring unknown=tr(L"Could not check your PC",L"Не удалось проверить ноутбук");
     string id,u=U(img),b;size_t p=u.find("/apps/");if(p!=string::npos)id=std::to_string(atoi(u.c_str()+p+6));
     if(id.empty()&&httpGet(L"https://store.steampowered.com/api/storesearch/?l=english&cc=us&term="+urlEncW(title),b)){J j=jsonOf(b);string want=lowered(U(title));for(auto&it:j["items"].a){if(lowered(it["name"].s)==want){id=it["id"].s;break;}if(id.empty()&&lowered(it["name"].s).find(want)==0)id=it["id"].s;}}
-    if(id.empty()||id=="0"||!httpGet(L"https://store.steampowered.com/api/appdetails?l=english&appids="+W(id),b)){put(unknown,false);return;}
+    if(id.empty()||id=="0"||!httpGet(L"https://store.steampowered.com/api/appdetails?l=english&appids="+W(id),b)){put(unknown,0);return;}
     J j=jsonOf(b);J req=j[id.c_str()]["data"]["pc_requirements"];string mn=req["minimum"].s,rc=req["recommended"].s;
     MEMORYSTATUSEX ms={sizeof ms};GlobalMemoryStatusEx(&ms);int ram=(int)((ms.ullTotalPhys+(1ULL<<30)-1)>>30);int gpu=ownGpu();
-    int mr=reqRam(mn),mg=reqGpu(mn);if(mn.empty()||(!mr&&!mg)){put(unknown,false);return;}
-    if(mr&&ram<mr){put(wstring(tr(L"Your PC won't run it: not enough RAM, needs ",L"Не потянет: мало ОЗУ, нужно "))+std::to_wstring(mr)+tr(L" GB",L" ГБ"),true);return;}
-    if(mg&&gpu&&gpu<mg*9/10){put(tr(L"Your PC won't run it: weak graphics card",L"Не потянет: слабая видеокарта"),true);return;}
-    if(!mg||!gpu){put(tr(L"Enough RAM, graphics card unknown",L"ОЗУ хватает, видеокарту проверить не удалось"),false);return;}
+    int mr=reqRam(mn),mg=reqGpu(mn);if(mn.empty()||(!mr&&!mg)){put(unknown,0);return;}
+    bool gk=mg&&gpu;bool lowRam=mr&&ram<mr;
+    if(mr&&ram*4<mr*3){put(wstring(tr(L"✗ Won't run: needs ",L"✗ Не потянет: нужно "))+std::to_wstring(mr)+tr(L" GB of RAM",L" ГБ ОЗУ"),2);return;}
+    if(gk&&gpu*100<mg*65){put(tr(L"✗ Won't run: weak graphics card",L"✗ Не потянет: слабая видеокарта"),2);return;}
+    if(lowRam){put(tr(L"~ Might not run: not enough RAM",L"~ Может не потянуть: маловато ОЗУ"),1);return;}
+    if(!gk){put(tr(L"Enough RAM, graphics card unknown",L"ОЗУ хватает, видеокарту проверить не удалось"),0);return;}
     int rr=reqRam(rc),rg=reqGpu(rc);bool high=rg&&gpu>=rg&&(!rr||ram>=rr);
-    put(high?tr(L"Your PC will run it well",L"Твой ноутбук потянет хорошо"):rg?tr(L"Your PC will run it on low settings",L"Потянет на низких настройках"):tr(L"Your PC will run it",L"Твой ноутбук потянет"),false);}).detach();
+    if(!high&&gpu*100<mg*110){put(tr(L"~ Might not run: expect lag",L"~ Может не потянуть: возможны лаги"),1);return;}
+    put(tr(L"✓ Will run",L"✓ Потянет"),3);}).detach();
 }
 static void openCard(const Card&c){
   {std::lock_guard<std::mutex>l(gDiscMx);gDet=c;gDetOn=true;gDiscScroll=0;gDiscTarget=0;gSimilar.clear();gFran.clear();gSeasonCnt.clear();gSeason=0;gEp=0;gSpec.clear();}
@@ -1239,7 +1249,7 @@ static void drawDiscover(HDC d,RECT c){
     if(auto bm=roundPoster(cd.img,pw,ph,P(10)))blitRound(d,bm,pr.left,pr.top,pw,ph);
     text(d,cd.title,{m+pw+P(22),py,c.right-m,py+P(40)},fTitle,FG,DT_LEFT|DT_END_ELLIPSIS|DT_SINGLELINE);
     text(d,subOf(cd),{m+pw+P(22),py+P(40),c.right-m,py+P(64)},fSmall,DIM,DT_LEFT|DT_SINGLELINE);
-    if(cd.kind==1){wstring sp;bool bad;{std::lock_guard<std::mutex>l(gDiscMx);sp=gSpec;bad=gSpecBad;}if(!sp.empty()){wstring sb=subOf(cd)+L"  ·  ";SelectObject(d,fSmall);SIZE sz;GetTextExtentPoint32W(d,sb.c_str(),(int)sb.size(),&sz);int x=m+pw+P(22);text(d,sb,{x,py+P(40),c.right-m,py+P(64)},fSmall,DIM,DT_LEFT|DT_SINGLELINE);text(d,sp,{x+sz.cx,py+P(40),c.right-m,py+P(64)},fSmall,bad?RGB(226,84,84):FG,DT_LEFT|DT_END_ELLIPSIS|DT_SINGLELINE);}}
+    if(cd.kind==1){wstring sp;int lv;{std::lock_guard<std::mutex>l(gDiscMx);sp=gSpec;lv=gSpecLv;}if(!sp.empty()){wstring sb=subOf(cd)+L"  ·  ";SelectObject(d,fSmall);SIZE sz;GetTextExtentPoint32W(d,sb.c_str(),(int)sb.size(),&sz);int x=m+pw+P(22);text(d,sb,{x,py+P(40),c.right-m,py+P(64)},fSmall,DIM,DT_LEFT|DT_SINGLELINE);text(d,sp,{x+sz.cx,py+P(40),c.right-m,py+P(64)},fSmall,lv==2?RGB(226,84,84):lv==1?RGB(214,150,40):lv==3?RGB(52,168,96):DIM,DT_LEFT|DT_END_ELLIPSIS|DT_SINGLELINE);}}
     text(d,tr(L"Torrents",L"Торренты"),{m+pw+P(22),py+P(80),c.right-m,py+P(104)},fSmall,DIM,DT_LEFT|DT_SINGLELINE);
     int ly=py+ph+P(24);int rowH=P(58);
     std::vector<int>sc;int cs,ce;std::vector<Card>sim,fr;{std::lock_guard<std::mutex>l(gDiscMx);sc=gSeasonCnt;cs=gSeason;ce=gEp;sim=gSimilar;fr=gFran;}
