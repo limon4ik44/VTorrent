@@ -550,7 +550,7 @@ static void notifySwitch(HDC d,RECT sw,double k){
 }
 static bool gTyping=false,gCaret=true,gFresh=false;static wstring gBuf;
 static int setPitch(){RECT c;GetClientRect(gWnd,&c);int v=(int)((c.bottom/S-254)/7);return v<30?30:v>44?44:v;}
-static int setY(int row,int off){return P(198+row*setPitch()+off);}
+static int setY(int row,int off){return P(108+row*setPitch()+off);}
 static int setMid(int row,int h){return setY(row,(setPitch()-h)/2);}
 static RECT limitBox(int r){return {r-P(112),setMid(1,28),r,setMid(1,28)+P(28)};}
 static double gNotifyK=-1,gAutoK=-1,gSubsK=-1,gActorsK=-1;static std::map<string,ULONGLONG>gBorn;static string gAsk;static int gAskTop=0;static double gAskA=1;
@@ -1327,7 +1327,7 @@ static void drawDiscover(HDC d,RECT c){
     auto rowDraw=[&](int y,const wchar_t*ttl,const std::vector<Card>&vv,char tg){text(d,ttl,{m,y,c.right-m,y+P(32)},fText,FG,DT_LEFT|DT_VCENTER|DT_SINGLELINE);int n2=(tg=='f'&&cd.kind==1)?(int)vv.size():std::min((int)vv.size(),perRow);for(int i=0;i<n2;i++){int x=m+(i%perRow)*(simW+gp2),yy=y+P(40)+(i/perRow)*(simH+P(62));if(yy>c.bottom)break;drawCard(d,{x,yy,x+simW,yy+simH+P(52)},vv[i],90,std::string(1,tg)+std::to_string(i));}};
     auto drawSim=[&](int y){if(!fr.empty()){rowDraw(y,cd.kind==1?tr(L"Game series",L"Серия игр"):tr(L"Franchise",L"Франшиза"),fr,'f');y+=frBlk;}if(!sim.empty())rowDraw(y,tr(L"Similar",L"Похожее"),sim,'s');};
     if(cd.kind==2&&sc.size()>1){wstring lb=cs?(wstring(tr(L"Season ",L"Сезон "))+std::to_wstring(cs)+(ce?wstring(tr(L" · Ep ",L" · Серия "))+std::to_wstring(ce):L"")):wstring(tr(L"Seasons & episodes",L"Сезоны и серии"));
-      button(d,{c.right-m-P(210),py+P(74),c.right-m,py+P(108)},lb.c_str(),86,0);}
+      button(d,{c.right-m-P(210),py+P(108),c.right-m,py+P(142)},lb.c_str(),86,0);}
     if(st==1)drawCenterMsg(d,c,ly-P(40),tr(L"Searching torrents…",L"Ищем торренты…"),false);
     else if(st==3)drawCenterMsg(d,c,ly-P(40),tr(L"Could not reach the torrent index. Check your internet or VPN.",L"Не удалось получить торренты. Проверьте интернет или VPN."),true);
     else if(tors.empty()){drawCenterMsg(d,c,ly-P(40),tr(L"No torrents found for this title.",L"Торрентов для этого названия не найдено."),false);if(simBlock>0){gDiscMax=std::max(0,(int)(ly+P(110)+simBlock-c.bottom));if(gDiscScroll>gDiscMax)gDiscScroll=gDiscMax;if(gDiscTarget>gDiscMax)gDiscTarget=gDiscMax;gScRect={0,ly+P(100),c.right,c.bottom};int saved=SaveDC(d);IntersectClipRect(d,0,ly+P(100),c.right,c.bottom);drawSim(ly+P(110)-gDiscScroll);RestoreDC(d,saved);}}
@@ -1535,11 +1535,6 @@ static void paint(HDC d,RECT c){
     auto sep=[&](int y){flat(d,{px,y,r,y+P(1)},0xE8E8EA,0x29292E);};
     auto row=[&](int i,const wchar_t*label){sep(setY(i,0));text(d,label,{px,setY(i,0),r-P(120),setY(i+1,0)},fText,FG);};
     auto sw=[&](int i,double k,int cmd){notifySwitch(d,{r-P(40),setMid(i,22),r,setMid(i,22)+P(22)},k);gBtns.push_back({{r-P(48),setMid(i,30),r+P(4),setMid(i,30)+P(30)},cmd,""});};
-    sep(P(108));
-    text(d,tr(L"Download folder",L"Папка загрузок"),{px,P(114),r,P(138)},fText,FG);
-    text(d,gDir,{px,P(138),r,P(158)},fSmall,DIM);
-    button(d,{px,P(162),px+P(76),P(188)},tr(L"Change",L"Изменить"),10,2);
-    button(d,{px+P(92),P(162),px+P(162),P(188)},tr(L"Open",L"Открыть"),7,2);
     row(0,tr(L"Language",L"Язык"));
     button(d,{r-P(100),setMid(0,28),r,setMid(0,28)+P(28)},tr(L"English",L"Русский"),11,0);
     row(1,tr(L"Speed limit",L"Лимит скорости"));
@@ -1554,9 +1549,9 @@ static void paint(HDC d,RECT c){
       text(d,val,{vl,bx.top,vr+P(2),bx.bottom},fText,gTyping||gLimit?FG:DIM);
       if(gTyping&&gCaret&&!gFresh)flat(d,{vr+P(1),bx.top+P(8),vr+P(1)+(P(1)>1?P(1):1),bx.bottom-P(8)},0x161618,0xF2F2F3);
       gBtns.push_back({bx,15,""});}
-    row(2,tr(L"Notifications",L"Уведомления"));sw(2,gNotifyK<0?(gNotify?1.0:0.0):gNotifyK,16);
-    row(3,tr(L"Scale",L"Масштаб"));
-    {int y0=setMid(3,28),y1=y0+P(28);RECT minus={r-P(120),y0,r-P(92),y1},plus={r-P(28),y0,r,y1};
+    row(3,tr(L"Notifications",L"Уведомления"));sw(3,gNotifyK<0?(gNotify?1.0:0.0):gNotifyK,16);
+    row(2,tr(L"Scale",L"Масштаб"));
+    {int y0=setMid(2,28),y1=y0+P(28);RECT minus={r-P(120),y0,r-P(92),y1},plus={r-P(28),y0,r,y1};
       for(RECT bx:{minus,plus}){G::Color k=PtInRect(&bx,gMouse)?T(0xE4E4E7,0x39393F):T(0xFFFFFF,0x2C2C31);fill(d,bx,9,k,k);}
       text(d,L"−",minus,fText,gZoom>80?FG:DIM,DT_CENTER);text(d,L"+",plus,fText,gZoom<110?FG:DIM,DT_CENTER);
       text(d,std::to_wstring(gZoom)+L"%",{r-P(92),y0,r-P(28),y1},fText,FG,DT_CENTER);
@@ -1564,6 +1559,11 @@ static void paint(HDC d,RECT c){
     row(4,tr(L"Start with Windows",L"Запуск с Windows"));sw(4,gAutoK<0?(gAuto?1.0:0.0):gAutoK,29);
     row(5,tr(L"YouTube subtitles",L"Субтитры YouTube"));sw(5,gSubsK<0?(gSubs?1.0:0.0):gSubsK,30);
     row(6,tr(L"Actors in search",L"Актёры в поиске"));sw(6,gActorsK<0?(gActors?1.0:0.0):gActorsK,98);
+    {int fy=setY(7,0);sep(fy);
+    text(d,tr(L"Download folder",L"Папка загрузок"),{px,fy+P(6),r,fy+P(30)},fText,FG);
+    text(d,gDir,{px,fy+P(30),r,fy+P(50)},fSmall,DIM);
+    button(d,{px,fy+P(54),px+P(76),fy+P(80)},tr(L"Change",L"Изменить"),10,2);
+    button(d,{px+P(92),fy+P(54),px+P(162),fy+P(80)},tr(L"Open",L"Открыть"),7,2);}
     {int st=gChk;wstring ft=st==1?wstring(tr(L"Checking for updates…",L"Проверяем обновления…")):st==2?wstring(tr(L"You have the latest version",L"У вас последняя версия")):st==3?tr(L"Available: version ",L"Доступна версия ")+verName((int)gUpdVer):st==4?wstring(tr(L"Could not check",L"Не удалось проверить")):tr(L"Downloaded this month: ",L"Скачано за месяц: ")+human(gMonthBytes);
       text(d,ft,{px,c.bottom-P(51),r-P(42),c.bottom-P(19)},fSmall,DIM,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);drawUpdPill(d,{r-P(34),c.bottom-P(52),r,c.bottom-P(18)});}
   }
@@ -1855,7 +1855,7 @@ static void slide(bool on,int top){
   SelectObject(a,o1);SelectObject(f,o2);DeleteObject(m1);DeleteObject(m2);DeleteDC(a);DeleteDC(f);ReleaseDC(gWnd,d);
   InvalidateRect(gWnd,0,FALSE);
 }
-static void toggleNotify(){gNotify=!gNotify;savePrefs();slide(gNotify,setMid(2,22));}
+static void toggleNotify(){gNotify=!gNotify;savePrefs();slide(gNotify,setMid(3,22));}
 static wstring winPath(const string&u){wstring x=W(u);for(auto&c:x)if(c==L'/')c=L'\\';return x;}
 static bool insideDir(const wstring&root,const wstring&p){
   return p.size()>root.size()+1&&!_wcsnicmp(p.c_str(),root.c_str(),root.size())&&p[root.size()]==L'\\'&&p.find(L"\\..\\")==wstring::npos&&(p.size()<3||p.compare(p.size()-3,3,L"\\..")!=0);
