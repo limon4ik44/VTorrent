@@ -1057,9 +1057,13 @@ static int gpuScore(const string&text,bool own){
         if(!best||(own?v>best:v<best))best=v;}p+=n;}}
   return best;
 }
-static int ownGpu(){
+static int ownGpu(wstring&name){
+  SYSTEM_POWER_STATUS ps={};bool laptop=GetSystemPowerStatus(&ps)&&ps.BatteryFlag!=128&&ps.BatteryFlag!=255;
   int best=0;for(int i=0;i<12;i++){wchar_t k[160];swprintf(k,160,L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\%04d",i);wchar_t v[256]={0};DWORD sz=sizeof v-2;
-    if(RegGetValueW(HKEY_LOCAL_MACHINE,k,L"DriverDesc",RRF_RT_REG_SZ,0,v,&sz)==ERROR_SUCCESS)best=std::max(best,gpuScore(U(v),true));}
+    if(RegGetValueW(HKEY_LOCAL_MACHINE,k,L"DriverDesc",RRF_RT_REG_SZ,0,v,&sz)!=ERROR_SUCCESS)continue;int sc=gpuScore(U(v),true);string l=lowered(U(v));
+    bool card=false;for(auto m:{"rtx ","gtx ","rx 5","rx 6","rx 7","rx 9"})if(l.find(m)!=string::npos)card=true;
+    if(laptop&&card&&l.find("laptop")==string::npos&&l.find("max-q")==string::npos)sc=sc*75/100;
+    if(sc>best){best=sc;name=v;}}
   return best;
 }
 static string reqLine(const string&html,const char*key){
@@ -1072,6 +1076,40 @@ static int reqGpu(const string&html){
   for(auto&e:V){string a=e.first;string b=a;b.erase(b.find(' '),1);if(x.find(a)!=string::npos||x.find(b)!=string::npos)return e.second;}
   return 0;
 }
+static int cpuScore(const string&text,bool own,string*found){
+  string t=lowered(text);int best=0;auto digit=[&](size_t p){return p<t.size()&&isdigit((unsigned char)t[p]);};
+  auto add=[&](int v,size_t a,size_t e){if(v>0&&(!best||(own?v>best:v<best))){best=v;if(found)*found=t.substr(a,e-a);}};
+  for(size_t p=0;p+3<t.size();p++){
+    if(t[p]=='i'&&(t[p+1]=='3'||t[p+1]=='5'||t[p+1]=='7'||t[p+1]=='9')&&(t[p+2]=='-'||t[p+2]==' ')&&digit(p+3)){
+      size_t a=p+3,e=a;while(digit(e))e++;int len=(int)(e-a);if(len<3||len>5)continue;int two=len>=2?(t[a]-'0')*10+t[a+1]-'0':0;
+      int gen=len==3?1:len==5?two:(two>=10&&two<=14)?two:t[a]-'0';size_t z=e;while(z<t.size()&&isalnum((unsigned char)t[z]))z++;string sf=t.substr(e,z-e);
+      static const int G[]={65,75,100,108,118,128,135,145,190,205,220,250,330,380,390};int v=G[std::min(gen,14)];
+      v=v*(t[p+1]=='3'?70:t[p+1]=='5'?100:t[p+1]=='7'?120:135)/100;
+      if(sf.find('h')!=string::npos)v=v*85/100;else if(sf.find('u')!=string::npos||sf.find('y')!=string::npos)v=v*(gen<8?50:60)/100;else if(sf.find('g')!=string::npos)v=v*65/100;else if(sf.find('p')!=string::npos)v=v*75/100;
+      add(v,p,z);}
+    if(!t.compare(p,6,"ryzen ")&&digit(p+6)){
+      int tier=t[p+6]-'0';size_t a=p+7;while(a<t.size()&&!digit(a))a++;size_t e=a;while(digit(e))e++;if(e-a<3||a>p+14)continue;
+      int ser=e-a>=4?t[a]-'0':7;static const int R[]={170,170,185,250,260,320,330,390,390,420};int v=R[ser]*(tier==3?75:tier==5?100:tier==7?115:130)/100;
+      size_t z=e;while(z<t.size()&&isalnum((unsigned char)t[z]))z++;string sf=t.substr(e,z-e);if(sf.find('h')!=string::npos)v=v*85/100;else if(sf.find('u')!=string::npos)v=v*65/100;add(v,p,z);}
+  }
+  static const std::pair<const char*,int>O[]={{"core ultra 9",420},{"core ultra 7",380},{"core ultra 5",340},{"fx-8",115},{"fx 8",115},{"fx-6",95},{"fx 6",95},{"fx-4",75},{"fx 4",75},{"phenom",70},{"core 2 quad",65},{"core 2 duo",40},{"core2 duo",40},{"a10-",60},{"a8-",55},{"pentium g",80},{"pentium",60},{"celeron",45},{"athlon",70},{"n100",130}};
+  if(!best)for(auto&e:O){size_t p=t.find(e.first);if(p!=string::npos){int v=e.second;if(own&&v>=340&&t.find('u',p+12)!=string::npos)v=v*70/100;add(v,p,p+strlen(e.first));}}
+  return best;
+}
+static int ownCpu(wstring&name){
+  wchar_t v[256]={0};DWORD sz=sizeof v-2;if(RegGetValueW(HKEY_LOCAL_MACHINE,L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",L"ProcessorNameString",RRF_RT_REG_SZ,0,v,&sz)!=ERROR_SUCCESS)return 0;
+  string f;int s=cpuScore(U(v),true,&f);name=W(f);return s;
+}
+static string plainName(const string&x){string o;for(unsigned char c:lowered(x))if(c<128&&isalnum(c))o+=(char)c;return o;}
+static bool sameGame(const string&a,const string&b){
+  string x=plainName(a),y=plainName(b);if(x.empty()||y.empty())return false;if(x==y)return true;
+  for(auto k:{"goty","gameoftheyearedition","definitiveedition","specialedition","enhancedition","enhancededition","remastered","completeedition","legacy"})if(x+k==y||y+k==x)return true;
+  return false;
+}
+static string builtinReq(const string&title){
+  static const std::pair<const char*,const char*>B[]={{"fortnite","Processor: i3-3225<li>Memory: 8 GB<li>Graphics: Intel HD 4000<li>"},{"valorant","Processor: Core 2 Duo<li>Memory: 4 GB<li>Graphics: Intel HD 4000<li>"},{"minecraft","Processor: i3-3210<li>Memory: 4 GB<li>Graphics: Intel HD 4000<li>"},{"leagueoflegends","Processor: i3-530<li>Memory: 4 GB<li>Graphics: HD 4000<li>"},{"genshinimpact","Processor: i5-3470<li>Memory: 8 GB<li>Graphics: GT 1030<li>"}};
+  string x=plainName(title);for(auto&e:B)if(x==e.first)return e.second;return "";
+}
 static void checkSpecs(const Card&c){
   wstring title=c.title,img=c.img;
   std::thread([title,img]{
@@ -1079,19 +1117,24 @@ static void checkSpecs(const Card&c){
     put(tr(L"Checking your PC…",L"Проверяем твой ноутбук…"),0);
     wstring unknown=tr(L"Could not check your PC",L"Не удалось проверить ноутбук");
     string id,u=U(img),b;size_t p=u.find("/apps/");if(p!=string::npos)id=std::to_string(atoi(u.c_str()+p+6));
-    if(id.empty()&&httpGet(L"https://store.steampowered.com/api/storesearch/?l=english&cc=us&term="+urlEncW(title),b)){J j=jsonOf(b);string want=lowered(U(title));for(auto&it:j["items"].a){if(lowered(it["name"].s)==want){id=it["id"].s;break;}if(id.empty()&&lowered(it["name"].s).find(want)==0)id=it["id"].s;}}
-    if(id.empty()||id=="0"||!httpGet(L"https://store.steampowered.com/api/appdetails?l=english&appids="+W(id),b)){put(unknown,0);return;}
-    J j=jsonOf(b);J req=j[id.c_str()]["data"]["pc_requirements"];string mn=req["minimum"].s,rc=req["recommended"].s;
-    MEMORYSTATUSEX ms={sizeof ms};GlobalMemoryStatusEx(&ms);int ram=(int)((ms.ullTotalPhys+(1ULL<<30)-1)>>30);int gpu=ownGpu();
+    string mn=builtinReq(U(title)),rc;
+    if(mn.empty()){
+      if(id.empty()&&httpGet(L"https://store.steampowered.com/api/storesearch/?l=english&cc=us&term="+urlEncW(title),b)){J j=jsonOf(b);for(auto&it:j["items"].a)if(sameGame(it["name"].s,U(title))){id=it["id"].s;break;}}
+      if(id.empty()||id=="0"||!httpGet(L"https://store.steampowered.com/api/appdetails?l=english&appids="+W(id),b)){put(unknown,0);return;}
+      J j=jsonOf(b);J req=j[id.c_str()]["data"]["pc_requirements"];mn=req["minimum"].s;rc=req["recommended"].s;
+    }
+    MEMORYSTATUSEX ms={sizeof ms};GlobalMemoryStatusEx(&ms);int ram=(int)((ms.ullTotalPhys+(1ULL<<30)-1)>>30);wstring gn;int gpu=ownGpu(gn);
     int mr=reqRam(mn),mg=reqGpu(mn);if(mn.empty()||(!mr&&!mg)){put(unknown,0);return;}
-    bool gk=mg&&gpu;bool lowRam=mr&&ram<mr;
-    if(mr&&ram*4<mr*3){put(wstring(tr(L"✗ Won't run: needs ",L"✗ Не потянет: нужно "))+std::to_wstring(mr)+tr(L" GB of RAM",L" ГБ ОЗУ"),2);return;}
-    if(gk&&gpu*100<mg*65){put(tr(L"✗ Won't run: weak graphics card",L"✗ Не потянет: слабая видеокарта"),2);return;}
-    if(lowRam){put(tr(L"~ Might not run: not enough RAM",L"~ Может не потянуть: маловато ОЗУ"),1);return;}
-    if(!gk){put(tr(L"Enough RAM, graphics card unknown",L"ОЗУ хватает, видеокарту проверить не удалось"),0);return;}
-    int rr=reqRam(rc),rg=reqGpu(rc);bool high=rg&&gpu>=rg&&(!rr||ram>=rr);
-    if(!high&&gpu*100<mg*110){put(tr(L"~ Might not run: expect lag",L"~ Может не потянуть: возможны лаги"),1);return;}
-    put(tr(L"✓ Will run",L"✓ Потянет"),3);}).detach();
+    wstring cn;int cpu=ownCpu(cn);int mc=cpuScore(reqLine(mn,"Processor:"),false,0);bool ck=cpu&&mc;
+    bool gk=mg&&gpu;wstring tail=gn.empty()?L"":L"  ·  "+gn;if(!cn.empty())tail+=L"  ·  "+cn;
+    if(mr&&ram<mr){put(wstring(tr(L"✗ Won't run: needs ",L"✗ Не потянет: нужно "))+std::to_wstring(mr)+tr(L" GB of RAM",L" ГБ ОЗУ"),2);return;}
+    if(ck&&cpu*10<mc*9){put(tr(L"✗ Won't run: weak processor",L"✗ Не потянет: слабый процессор")+tail,2);return;}
+    if(!gk){put(wstring(tr(L"Graphics card could not be compared",L"Видеокарту сравнить не удалось"))+tail,0);return;}
+    if(gpu<mg){put(tr(L"✗ Won't run: weak graphics card",L"✗ Не потянет: слабая видеокарта")+tail,2);return;}
+    int rg=reqGpu(rc);bool high=gpu*10>=mg*16||(rg&&gpu>=rg&&gpu*10>=mg*13);
+    if(!high){put(tr(L"~ Low settings at 720p only",L"~ Только низкие настройки и 720p")+tail,1);return;}
+    if(ck&&cpu*10<mc*13){put(tr(L"~ Processor is at its limit, expect lag",L"~ Процессор на пределе, будут лаги")+tail,1);return;}
+    put(tr(L"✓ Should run well",L"✓ Должна идти нормально")+tail,3);}).detach();
 }
 static void openCard(const Card&c){
   {std::lock_guard<std::mutex>l(gDiscMx);gDet=c;gDetOn=true;gDiscScroll=0;gDiscTarget=0;gSimilar.clear();gFran.clear();gSeasonCnt.clear();gSeason=0;gEp=0;gSpec.clear();}
@@ -1332,7 +1375,7 @@ static void drawDiscover(HDC d,RECT c){
   RestoreDC(d,saved);
 }
 #include "build_info.h"
-static std::atomic<int>gUpdVer{0};static std::atomic<bool>gUpdBusy{false};static wstring gUpdUrl;static string gUpdSha;static std::mutex gUpdMx;
+static std::atomic<int>gUpdVer{0};static std::atomic<bool>gUpdBusy{false};static wstring gUpdUrl;static string gUpdSha;static std::mutex gUpdMx;static wstring gUpdName;
 static wstring exeDir(){wchar_t me[MAX_PATH];GetModuleFileNameW(0,me,MAX_PATH);wstring p=me;return p.substr(0,p.find_last_of(L'\\'));}
 static wstring updRepo(){string r=readFile(exeDir()+L"\\repo.txt");while(!r.empty()&&(r.back()=='\n'||r.back()=='\r'||r.back()==' '))r.pop_back();
   if(r.find('/')==string::npos||r.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./")!=string::npos)return L"";return W(r);}
@@ -1343,7 +1386,7 @@ static int updCheck(bool popup){
   string tag=j["tag_name"].s;if(tag.size()<2||tag[0]!='v')return -1;int v=atoi(tag.c_str()+1);if(v<=APP_VERSION)return 0;
   for(auto&a:j["assets"].a){if(a["name"].s!="VTorrentSetup.exe")continue;wstring u=W(a["browser_download_url"].s);string dg=a["digest"].s;
     if(u.rfind(L"https://github.com/"+repo+L"/",0)!=0||dg.rfind("sha256:",0)!=0)continue;
-    {std::lock_guard<std::mutex>l(gUpdMx);gUpdUrl=u;gUpdSha=dg.substr(7);}gUpdVer=v;if(popup)PostMessageW(gWnd,WM_APP+30,0,0);return 1;}
+    {string bd=j["body"].s,nm;size_t p=bd.find("<!--v");if(p!=string::npos){p+=5;while(p<bd.size()&&(isdigit((unsigned char)bd[p])||bd[p]=='.')&&nm.size()<12)nm+=bd[p++];}std::lock_guard<std::mutex>l(gUpdMx);gUpdUrl=u;gUpdSha=dg.substr(7);gUpdName=W(nm);}gUpdVer=v;if(popup)PostMessageW(gWnd,WM_APP+30,0,0);return 1;}
   return -1;
 }
 static void updLoop(){for(int i=0;i<8&&gRun;i++)Sleep(1000);while(gRun){updCheck(true);for(int i=0;i<6*3600&&gRun;i++)Sleep(1000);}}
@@ -1355,7 +1398,7 @@ static void updInstall(){
         ok=(INT_PTR)ShellExecuteW(0,L"open",f.c_str(),arg.c_str(),0,SW_SHOWNORMAL)>32;}}
     gUpdBusy=false;PostMessageW(gWnd,ok?WM_APP+9:WM_APP+31,0,0);}).detach();
 }
-static wstring verName(int v){return v<2?wstring(L"1.0"):v>=17?L"2.2."+std::to_wstring(v-16):L"2."+std::to_wstring(v>=16?v-14:v-2);}
+static wstring verName(int v){if(v==APP_VERSION&&*APP_VNAME)return APP_VNAME;{std::lock_guard<std::mutex>l(gUpdMx);if(v==gUpdVer&&!gUpdName.empty())return gUpdName;}return v<2?wstring(L"1.0"):v>=17?L"2.2."+std::to_wstring(v-16):L"2."+std::to_wstring(v>=16?v-14:v-2);}
 static std::atomic<int>gChk{0};static std::atomic<ULONGLONG>gChkAt{0};static double gChkHv=0;
 static void updManual(){
   gChkAt=GetTickCount64();gChk=1;SetTimer(gWnd,18,15,0);
