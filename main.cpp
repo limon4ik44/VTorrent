@@ -278,12 +278,12 @@ static bool sparsify(const string&p,long long len){
 static std::atomic<long long>gMonthBytes{0};static std::atomic<int>gMonthKey{0};
 static int curMonth(){SYSTEMTIME t;GetLocalTime(&t);return t.wYear*100+t.wMonth;}
 static void statsAdd(const std::vector<Item>&v){
-  static std::map<string,long long>last;static bool dirty=false;static ULONGLONG saved=0;
+  static std::map<string,long long>last;static std::map<string,ULONGLONG>seenAt;static bool dirty=false;static ULONGLONG saved=0;
   int mk=curMonth();if(gMonthKey!=mk){gMonthKey=mk;gMonthBytes=0;dirty=true;}
   for(auto&i:v){auto q=last.find(i.gid);bool chk=!i.note.compare(0,4,"chk:");
-    if(q!=last.end()&&!chk&&i.done>q->second){gMonthBytes+=i.done-q->second;dirty=true;}
-    last[i.gid]=i.done;}
-  if(dirty&&GetTickCount64()-saved>10000){saved=GetTickCount64();dirty=false;writeFile(gData+L"\\stats.txt",std::to_string(gMonthKey.load())+" "+std::to_string(gMonthBytes.load()));}
+    ULONGLONG now=GetTickCount64();if(q!=last.end()&&!chk&&i.speed>0&&i.done>q->second){long long cap=(long long)(i.speed*((now-seenAt[i.gid])/1000.0+1.0));gMonthBytes+=std::min(i.done-q->second,cap);dirty=true;}
+    last[i.gid]=i.done;seenAt[i.gid]=now;}
+  if(dirty&&GetTickCount64()-saved>10000){saved=GetTickCount64();dirty=false;writeFile(gData+L"\\stats2.txt",std::to_string(gMonthKey.load())+" "+std::to_string(gMonthBytes.load()));}
 }
 static std::vector<string>gOrder;
 static std::set<string>gPinned;
@@ -332,7 +332,7 @@ static void torAppend(std::vector<Item>&out){
   gTorFirst=false;
 }
 static void poll(){
-  {string t=readFile(gData+L"\\stats.txt");int k=0;long long b=0;if(sscanf(t.c_str(),"%d %lld",&k,&b)==2&&k==curMonth()){gMonthKey=k;gMonthBytes=b;}else gMonthKey=curMonth();}
+  {string t=readFile(gData+L"\\stats2.txt");int k=0;long long b=0;if(sscanf(t.c_str(),"%d %lld",&k,&b)==2&&k==curMonth()){gMonthKey=k;gMonthBytes=b;}else gMonthKey=curMonth();}
   {string t=readFile(gData+L"\\pinned.txt");std::lock_guard<std::mutex>l(gMx);for(size_t a=0,b;(b=t.find('\n',a))!=string::npos;a=b+1)gPinned.insert(t.substr(a,b-a));}
   {string t=readFile(gData+L"\\order.txt");std::lock_guard<std::mutex>l(gMx);for(size_t a=0,b;(b=t.find('\n',a))!=string::npos;a=b+1)gOrder.push_back(t.substr(a,b-a));}
   const string keys="[\"gid\",\"status\",\"totalLength\",\"completedLength\",\"downloadSpeed\",\"errorMessage\",\"files\",\"bittorrent\",\"followedBy\",\"following\",\"dir\",\"infoHash\"]";
@@ -939,7 +939,7 @@ static void loadHome(int cat){
     if(cat!=1&&ok)for(size_t i=0;i<out.size();i++){if(out[i].rating>0)continue;string id=out[i].id;wstring ttl=out[i].title;
       if(id.empty()){wstring lq=ttl;for(auto&ch:lq)ch=towlower(ch);wstring first=lq.substr(0,1);if(!iswalnum(first[0]))first=L"x";string bb;if(httpGet(L"https://v3.sg.media-imdb.com/suggestion/"+first+L"/"+urlEncW(lq)+L".json",bb)){J j=jsonOf(bb);for(auto&it:j["d"].a){string q=it["qid"].s,x=it["id"].s;if(x.compare(0,2,"tt")==0&&!q.empty()&&q.find("videoGame")==string::npos){id=x;break;}}}}
       if(id.empty())continue;double r;wstring rs;fetchRatings(id,r,rs);
-      {std::lock_guard<std::mutex>l(gDiscMx);if(i<gHome[cat].size()&&gHome[cat][i].title==ttl){gHome[cat][i].id=id;gHome[cat][i].rating=r;gHome[cat][i].rt=rs;}}PostMessageW(gWnd,WM_APP+16,0,0);}}).detach();
+      {std::lock_guard<std::mutex>l(gDiscMx);for(auto&x:gHome[cat])if(x.title==ttl){x.id=id;x.rating=r;x.rt=rs;}}PostMessageW(gWnd,WM_APP+16,0,0);}}).detach();
 }
 static void doSearch(){
   wchar_t buf[512]={0};GetWindowTextW(gSearch,buf,512);wstring q=buf;size_t a=q.find_first_not_of(L" \t"),z=q.find_last_not_of(L" \t");if(a==wstring::npos)return;q=q.substr(a,z-a+1);
@@ -1022,9 +1022,70 @@ static void loadTors(wstring name,int kind,wstring suffix){
     {std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name&&gDet.kind==kind){gTors=out;gTorState=ok?2:3;}}PostMessageW(gWnd,WM_APP+16,0,0);}).detach();
 }
 static wstring epSuffix(){if(!gSeason)return L"";wchar_t b[24];if(gEp)swprintf(b,24,L" S%02dE%02d",gSeason,gEp);else swprintf(b,24,L" S%02d",gSeason);return b;}
+static wstring gSpec;static bool gSpecBad=false;
+static string lowered(string x){for(auto&c:x)c=(char)tolower((unsigned char)c);for(auto k:{"(tm)","(r)","\xE2\x84\xA2","\xC2\xAE"}){size_t z;while((z=x.find(k))!=string::npos)x.erase(z,strlen(k));}size_t z;while((z=x.find("  "))!=string::npos)x.erase(z,1);return x;}
+static int gpuScore(const string&text,bool own){
+  static const std::pair<const char*,int>T[]={
+    {"rtx 5090",38000},{"rtx 5080",36000},{"rtx 5070 ti",32000},{"rtx 5070",28000},{"rtx 5060 ti",22000},{"rtx 5060",20500},{"rtx 5050",17000},
+    {"rtx 4090",38000},{"rtx 4080",34500},{"rtx 4070 ti",31500},{"rtx 4070",27000},{"rtx 4060 ti",22500},{"rtx 4060",19500},{"rtx 4050",17000},
+    {"rtx 3090",26000},{"rtx 3080",25000},{"rtx 3070",22000},{"rtx 3060 ti",20000},{"rtx 3060",17000},{"rtx 3050",12500},
+    {"rtx 2080",19000},{"rtx 2070",16500},{"rtx 2060",14000},{"rtx 2050",9000},
+    {"gtx 1660",12000},{"gtx 1650",7800},{"gtx 1630",6000},{"gtx 1080",15500},{"gtx 1070",13500},{"gtx 1060",10000},{"gtx 1050 ti",6300},{"gtx 1050",5000},
+    {"gtx 980",11000},{"gtx 970",9600},{"gtx 960",6000},{"gtx 950",5300},{"gtx 780",8000},{"gtx 770",6000},{"gtx 760",4700},{"gtx 750 ti",3900},{"gtx 750",3300},
+    {"gtx 680",5400},{"gtx 670",5200},{"gtx 660",4000},{"gtx 650",1800},{"gtx 580",4900},{"gtx 570",4200},{"gtx 560",3000},{"gtx 550",1700},{"gtx 480",4400},{"gtx 470",3500},{"gtx 460",2500},{"gtx 260",1300},
+    {"gt 1030",2600},{"gt 730",850},{"gt 640",1100},{"gt 440",700},{"gt 430",600},{"gt 240",600},{"geforce 9800",750},{"geforce 8800",700},{"geforce 8600",250},
+    {"mx150",2200},{"mx250",2400},{"mx330",2300},{"mx350",3500},{"mx450",3800},{"mx550",5000},{"mx570",6500},
+    {"rx 9070",26000},{"rx 9060",20000},{"rx 7900",27000},{"rx 7800",23000},{"rx 7700",20000},{"rx 7600",16500},{"rx 6900",23000},{"rx 6800",21000},{"rx 6700",18000},{"rx 6600",14500},{"rx 6500",9000},{"rx 6400",7000},
+    {"rx 5700",15500},{"rx 5600",13000},{"rx 5500",9000},{"rx 590",9500},{"rx 580",8900},{"rx 570",7000},{"rx 560",3700},{"rx 550",2800},{"rx 480",8600},{"rx 470",7500},{"rx 460",3900},{"rx vega",12000},
+    {"r9 390",9500},{"r9 290",9000},{"r9 280",6500},{"r9 270",5000},{"r9 380",6200},{"r7 370",4600},{"r7 260",3000},{"r7 250",1600},
+    {"hd 7970",6300},{"hd 7950",5500},{"hd 7870",4500},{"hd 7850",3800},{"hd 7770",2400},{"hd 7750",1900},{"hd 6970",3600},{"hd 6950",3200},{"hd 6870",2900},{"hd 6850",2500},{"hd 6770",1700},{"hd 6670",1000},{"hd 5870",2900},{"hd 5850",2400},{"hd 5770",1700},{"hd 4870",1400},{"hd 4850",1100},
+    {"arc b580",16000},{"arc a770",13500},{"arc a750",12500},{"arc a580",11000},{"arc a380",5500},{"arc a3",4500},{"arc graphics",6000},
+    {"890m",8000},{"780m",6500},{"760m",5500},{"680m",5800},{"660m",4500},{"iris xe",2600},{"iris plus",1500},{"iris",1200},{"uhd graphics 6",900},{"uhd graphics",1300},
+    {"vega 11",2100},{"vega 8",1800},{"vega 7",2000},{"vega 6",1700},{"vega 3",1100},{"radeon graphics",2200},
+    {"hd graphics 5",800},{"hd graphics 6",950},{"hd graphics 4",500},{"hd graphics 3",300},{"hd graphics",450},{"hd 4000",450},{"hd 3000",300}};
+  string t=lowered(text);int best=0;std::vector<bool>used(t.size(),false);
+  for(auto&e:T){size_t n=strlen(e.first),p=0;while((p=t.find(e.first,p))!=string::npos){if(!used[p]){for(size_t k=p;k<p+n;k++)used[k]=true;int v=e.second;string tail=t.substr(p+n,7);
+        if(!tail.compare(0,3," ti")&&!strstr(e.first," ti"))v=v*115/100;else if(!tail.compare(0,6," super"))v=v*112/100;else if(!tail.compare(0,3," xt"))v=v*110/100;
+        if(own&&(t.find("laptop")!=string::npos||t.find("max-q")!=string::npos))v=v*80/100;
+        if(!best||(own?v>best:v<best))best=v;}p+=n;}}
+  return best;
+}
+static int ownGpu(){
+  int best=0;for(int i=0;i<12;i++){wchar_t k[160];swprintf(k,160,L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\%04d",i);wchar_t v[256]={0};DWORD sz=sizeof v-2;
+    if(RegGetValueW(HKEY_LOCAL_MACHINE,k,L"DriverDesc",RRF_RT_REG_SZ,0,v,&sz)==ERROR_SUCCESS)best=std::max(best,gpuScore(U(v),true));}
+  return best;
+}
+static string reqLine(const string&html,const char*key){
+  size_t p=html.find(key);if(p==string::npos)return "";p+=strlen(key);size_t e=html.find("<li",p);string x=html.substr(p,e==string::npos?200:e-p),o;bool tag=false;for(char c:x){if(c=='<')tag=true;else if(c=='>')tag=false;else if(!tag)o+=c;}return o;
+}
+static int reqRam(const string&html){string x=lowered(reqLine(html,"Memory:"));size_t p=x.find("gb");if(p==string::npos)return 0;size_t e=p;while(e>0&&x[e-1]==' ')e--;size_t a=e;while(a>0&&isdigit((unsigned char)x[a-1]))a--;return atoi(x.substr(a,e-a).c_str());}
+static int reqGpu(const string&html){
+  string x=reqLine(html,"Graphics:");if(x.empty())x=reqLine(html,"Video Card:");int s=gpuScore(x,false);if(s)return s;x=lowered(x);
+  static const std::pair<const char*,int>V[]={{"12 gb",17000},{"8 gb",9000},{"6 gb",7000},{"4 gb",3000},{"3 gb",2500},{"2 gb",1200},{"1 gb",600},{"512 mb",350},{"256 mb",200}};
+  for(auto&e:V){string a=e.first;string b=a;b.erase(b.find(' '),1);if(x.find(a)!=string::npos||x.find(b)!=string::npos)return e.second;}
+  return 0;
+}
+static void checkSpecs(const Card&c){
+  wstring title=c.title,img=c.img;
+  std::thread([title,img]{
+    auto put=[&](const wstring&t,bool bad){{std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title!=title||gDet.kind!=1)return;gSpec=t;gSpecBad=bad;}PostMessageW(gWnd,WM_APP+16,0,0);};
+    put(tr(L"Checking your PC…",L"Проверяем твой ноутбук…"),false);
+    wstring unknown=tr(L"Could not check your PC",L"Не удалось проверить ноутбук");
+    string id,u=U(img),b;size_t p=u.find("/apps/");if(p!=string::npos)id=std::to_string(atoi(u.c_str()+p+6));
+    if(id.empty()&&httpGet(L"https://store.steampowered.com/api/storesearch/?l=english&cc=us&term="+urlEncW(title),b)){J j=jsonOf(b);string want=lowered(U(title));for(auto&it:j["items"].a){if(lowered(it["name"].s)==want){id=it["id"].s;break;}if(id.empty()&&lowered(it["name"].s).find(want)==0)id=it["id"].s;}}
+    if(id.empty()||id=="0"||!httpGet(L"https://store.steampowered.com/api/appdetails?l=english&appids="+W(id),b)){put(unknown,false);return;}
+    J j=jsonOf(b);J req=j[id.c_str()]["data"]["pc_requirements"];string mn=req["minimum"].s,rc=req["recommended"].s;
+    MEMORYSTATUSEX ms={sizeof ms};GlobalMemoryStatusEx(&ms);int ram=(int)((ms.ullTotalPhys+(1ULL<<30)-1)>>30);int gpu=ownGpu();
+    int mr=reqRam(mn),mg=reqGpu(mn);if(mn.empty()||(!mr&&!mg)){put(unknown,false);return;}
+    if(mr&&ram<mr){put(wstring(tr(L"Your PC won't run it: not enough RAM, needs ",L"Не потянет: мало ОЗУ, нужно "))+std::to_wstring(mr)+tr(L" GB",L" ГБ"),true);return;}
+    if(mg&&gpu&&gpu<mg*9/10){put(tr(L"Your PC won't run it: weak graphics card",L"Не потянет: слабая видеокарта"),true);return;}
+    if(!mg||!gpu){put(tr(L"Enough RAM, graphics card unknown",L"ОЗУ хватает, видеокарту проверить не удалось"),false);return;}
+    int rr=reqRam(rc),rg=reqGpu(rc);bool high=rg&&gpu>=rg&&(!rr||ram>=rr);
+    put(high?tr(L"Your PC will run it well",L"Твой ноутбук потянет хорошо"):rg?tr(L"Your PC will run it on low settings",L"Потянет на низких настройках"):tr(L"Your PC will run it",L"Твой ноутбук потянет"),false);}).detach();
+}
 static void openCard(const Card&c){
-  {std::lock_guard<std::mutex>l(gDiscMx);gDet=c;gDetOn=true;gDiscScroll=0;gDiscTarget=0;gSimilar.clear();gFran.clear();gSeasonCnt.clear();gSeason=0;gEp=0;}
-  loadTors(c.title,c.kind,L"");
+  {std::lock_guard<std::mutex>l(gDiscMx);gDet=c;gDetOn=true;gDiscScroll=0;gDiscTarget=0;gSimilar.clear();gFran.clear();gSeasonCnt.clear();gSeason=0;gEp=0;gSpec.clear();}
+  loadTors(c.title,c.kind,L"");if(c.kind==1)checkSpecs(c);
   if(c.kind!=1){wstring name=c.title;string selfId=c.id;int kd=c.kind;std::thread([name,selfId,kd]{
       wstring base=name;size_t p=base.find(L':');if(p!=wstring::npos&&p>2)base=base.substr(0,p);p=base.find(L" - ");if(p!=wstring::npos&&p>2)base=base.substr(0,p);
       for(;;){while(!base.empty()&&base.back()==L' ')base.pop_back();size_t sp=base.find_last_of(L' ');if(sp==wstring::npos)break;wstring last=base.substr(sp+1),lw=last;for(auto&ch:lw)ch=towlower(ch);bool num=!last.empty();for(wchar_t ch:last)if(!iswdigit(ch))num=false;bool rom=true;for(wchar_t ch:last)if(!wcschr(L"IVXivx",ch))rom=false;
@@ -1164,6 +1225,10 @@ static void drawGrid(HDC d,RECT c,int y0,const std::vector<Card>&cards,char tag)
 }
 static void drawCenterMsg(HDC d,RECT c,int y0,const wstring&t,bool retry){text(d,t,{P(28),y0+P(60),c.right-P(28),y0+P(100)},fText,DIM,DT_CENTER);
   if(retry){RECT b={c.right/2-P(60),y0+P(110),c.right/2+P(60),y0+P(146)};button(d,b,tr(L"Retry",L"Повторить"),77,0);}}
+static void pruneHome(int cat){
+  std::lock_guard<std::mutex>l(gDiscMx);auto dead=[](const wstring&u){if(u.empty())return true;auto q=gImgs.find(u);return q!=gImgs.end()&&!q->second;};
+  auto&v=gHome[cat];v.erase(std::remove_if(v.begin(),v.end(),[&](const Card&c){return dead(c.img)&&dead(c.img2);}),v.end());
+}
 static void drawDiscover(HDC d,RECT c){
   int m=P(28),y0=P(76);
   gBtns.erase(std::remove_if(gBtns.begin(),gBtns.end(),[&](const Btn&b){return b.r.top>=y0;}),gBtns.end());
@@ -1174,6 +1239,7 @@ static void drawDiscover(HDC d,RECT c){
     if(auto bm=roundPoster(cd.img,pw,ph,P(10)))blitRound(d,bm,pr.left,pr.top,pw,ph);
     text(d,cd.title,{m+pw+P(22),py,c.right-m,py+P(40)},fTitle,FG,DT_LEFT|DT_END_ELLIPSIS|DT_SINGLELINE);
     text(d,subOf(cd),{m+pw+P(22),py+P(40),c.right-m,py+P(64)},fSmall,DIM,DT_LEFT|DT_SINGLELINE);
+    if(cd.kind==1){wstring sp;bool bad;{std::lock_guard<std::mutex>l(gDiscMx);sp=gSpec;bad=gSpecBad;}if(!sp.empty()){wstring sb=subOf(cd)+L"  ·  ";SelectObject(d,fSmall);SIZE sz;GetTextExtentPoint32W(d,sb.c_str(),(int)sb.size(),&sz);int x=m+pw+P(22);text(d,sb,{x,py+P(40),c.right-m,py+P(64)},fSmall,DIM,DT_LEFT|DT_SINGLELINE);text(d,sp,{x+sz.cx,py+P(40),c.right-m,py+P(64)},fSmall,bad?RGB(226,84,84):FG,DT_LEFT|DT_END_ELLIPSIS|DT_SINGLELINE);}}
     text(d,tr(L"Torrents",L"Торренты"),{m+pw+P(22),py+P(80),c.right-m,py+P(104)},fSmall,DIM,DT_LEFT|DT_SINGLELINE);
     int ly=py+ph+P(24);int rowH=P(58);
     std::vector<int>sc;int cs,ce;std::vector<Card>sim,fr;{std::lock_guard<std::mutex>l(gDiscMx);sc=gSeasonCnt;cs=gSeason;ce=gEp;sim=gSimilar;fr=gFran;}
@@ -1228,7 +1294,7 @@ static void drawDiscover(HDC d,RECT c){
   if(gHomeCat>=0){
     int cat=gHomeCat;drawBack(d,m,y0,81,tr(L"Back",L"Назад"));
     text(d,cats[cat],{m+P(110),y0,c.right-m,y0+P(38)},fSec,FG,DT_RIGHT|DT_VCENTER|DT_SINGLELINE);
-    loadHome(cat);std::vector<Card>cards;int st;{std::lock_guard<std::mutex>l(gDiscMx);cards=gHome[cat];st=gHomeState[cat];}
+    loadHome(cat);pruneHome(cat);std::vector<Card>cards;int st;{std::lock_guard<std::mutex>l(gDiscMx);cards=gHome[cat];st=gHomeState[cat];}
     if(st==3)drawCenterMsg(d,c,y0+P(40),tr(L"Could not load the list. Check your internet or VPN.",L"Не удалось загрузить список. Проверьте интернет или VPN."),true);
     else if(cards.empty())drawCenterMsg(d,c,y0+P(40),tr(L"Loading…",L"Загрузка…"),false);
     else drawGrid(d,c,y0+P(56),cards,(char)('a'+cat));
@@ -1245,7 +1311,7 @@ static void drawDiscover(HDC d,RECT c){
       long long left=(x.dur-x.pos)/60000;text(d,std::to_wstring(left+1)+tr(L" min left",L" мин ост."),{r.left+P(16),r.top+P(32),r.right-P(16),r.top+P(52)},fSmall,DIM,DT_LEFT|DT_SINGLELINE);
       RECT tr0={r.left+P(16),r.bottom-P(10),r.right-P(16),r.bottom-P(7)};G::Color t0=T(0xE2E2E5,0x34343A),t1=T(0x161618,0xF2F2F3);fill(d,tr0,1,t0,t0);RECT t2=tr0;t2.right=tr0.left+(int)((tr0.right-tr0.left)*(double)x.pos/std::max(1LL,x.dur));fill(d,t2,1,t1,t1);
       gBtns.push_back({r,91,std::to_string(i)});}}
-  for(int k=0;k<3;k++){loadHome(k);int y=y0+off+k*secH-gDiscScroll;if(y>c.bottom||y+secH<y0)continue;
+  for(int k=0;k<3;k++){loadHome(k);pruneHome(k);int y=y0+off+k*secH-gDiscScroll;if(y>c.bottom||y+secH<y0)continue;
     SelectObject(d,fSec);SIZE sz;GetTextExtentPoint32W(d,cats[k],lstrlenW(cats[k]),&sz);SelectObject(d,fSmall);const wchar_t*mt=tr(L"More",L"Больше");SIZE ms;GetTextExtentPoint32W(d,mt,lstrlenW(mt),&ms);int x0=m+sz.cx+P(18),bot=y+P(21)+sz.cy/2-P(4),ph=P(22);RECT hr={x0,bot-ph,x0+ms.cx+P(20),bot};bool hv=PtInRect(&hr,gMouse);
     text(d,cats[k],{m,y,m+sz.cx+P(8),y+P(42)},fSec,FG,DT_LEFT|DT_VCENTER|DT_SINGLELINE);{RECT pl=hr;G::Color bd=hv?T(0x161618,0xF2F2F3):T(0xC8C8CE,0x44444C);G::Color bgp=hv?T(0xF2F2F4,0x24242A):T(0xFFFFFF,0x111113);fill(d,pl,6,bgp,bgp,bd);text(d,mt,pl,fSmall,hv?FG:DIM,DT_CENTER|DT_VCENTER|DT_SINGLELINE);}
     {RECT cl=hr;if(cl.top<y0)cl.top=y0;gBtns.push_back({cl,73+k,""});}
@@ -1279,7 +1345,7 @@ static void updInstall(){
         ok=(INT_PTR)ShellExecuteW(0,L"open",f.c_str(),arg.c_str(),0,SW_SHOWNORMAL)>32;}}
     gUpdBusy=false;PostMessageW(gWnd,ok?WM_APP+9:WM_APP+31,0,0);}).detach();
 }
-static wstring verName(int v){return v<2?wstring(L"1.0"):L"2."+std::to_wstring(v>=16?v-14:v-2);}
+static wstring verName(int v){return v<2?wstring(L"1.0"):v>=17?L"2.2."+std::to_wstring(v-16):L"2."+std::to_wstring(v>=16?v-14:v-2);}
 static std::atomic<int>gChk{0};static std::atomic<ULONGLONG>gChkAt{0};static double gChkHv=0;
 static void updManual(){
   gChkAt=GetTickCount64();gChk=1;SetTimer(gWnd,18,15,0);
