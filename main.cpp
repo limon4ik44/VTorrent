@@ -926,6 +926,7 @@ static void fetchRatings(const string&id,double&rating,wstring&rt){
   if(rating<=0&&httpGet(L"https://imdb.iamidiotareyoutoo.com/search?tt="+W(id),bb)){size_t p=bb.find("\"ratingValue\":");if(p!=string::npos)rating=atof(bb.c_str()+p+14);}
   if(rating<=0&&httpGet(L"https://www.imdb.com/title/"+W(id)+L"/",bb)){size_t p=bb.find("\"ratingValue\":");if(p!=string::npos)rating=atof(bb.c_str()+p+14);}
 }
+static bool gCyrTitle(const wstring&n){for(wchar_t ch:n)if(ch>=0x400&&ch<=0x52F)return true;return false;}
 static void loadHome(int cat){
   {std::lock_guard<std::mutex>l(gDiscMx);if(gHomeState[cat]==1||gHomeState[cat]==2)return;gHomeState[cat]=1;}
   std::thread([cat]{std::vector<Card>out;std::set<wstring>seen;bool ok=false;string b;
@@ -937,10 +938,18 @@ static void loadHome(int cat){
           Card c;c.title=t;c.kind=0;c.sub=kindSub(0,yearOf(e["im:releaseDate"]["label"].s));if(!e["im:image"].a.empty()){wstring u=W(e["im:image"].a.back()["label"].s);size_t p=u.find(L"170x170");if(p!=wstring::npos)u.replace(p,7,L"340x500");c.img=u;}out.push_back(c);}ok=!out.empty();}}
     else if(cat==1){if(httpGet(L"https://store.steampowered.com/api/featuredcategories?cc=us&l=english",b)){J j=jsonOf(b);popularGames(out,seen);parseSteam(j["top_sellers"]["items"],out,seen);parseSteam(j["new_releases"]["items"],out,seen);ok=true;}
       if(!ok){popularGames(out,seen);ok=true;}}
-    else{SYSTEMTIME st;GetLocalTime(&st);wchar_t d[16];swprintf(d,16,L"%04d-%02d-%02d",st.wYear,st.wMonth,st.wDay);
-      if(httpGet(wstring(L"https://api.tvmaze.com/schedule/web?date=")+d,b)){J j=jsonOf(b);for(auto&e:j.a)parseTv(e["_embedded"]["show"],out,seen);}
-      if(out.size()<12&&httpGet(wstring(L"https://api.tvmaze.com/schedule?country=US&date=")+d,b)){J j=jsonOf(b);for(auto&e:j.a)parseTv(e["show"],out,seen);}
-      if(out.size()>24)out.resize(24);ok=!out.empty();}
+    else{FILETIME ft;GetSystemTimeAsFileTime(&ft);ULARGE_INTEGER now;now.LowPart=ft.dwLowDateTime;now.HighPart=ft.dwHighDateTime;
+      std::vector<std::pair<int,Card>>found;
+      auto take=[&](const J&sh){
+        if(sh["language"].s!="English")return;string ty=sh["type"].s;if(ty!="Scripted"&&ty!="Animation"&&ty!="Documentary")return;
+        std::vector<Card>one;parseTv(sh,one,seen);if(!one.empty()&&!one[0].img.empty())found.push_back({atoi(sh["weight"].s.c_str()),one[0]});};
+      for(int back=0;back<6;back++){ULARGE_INTEGER t=now;t.QuadPart-=(ULONGLONG)back*864000000000ULL;FILETIME f2={t.LowPart,t.HighPart};SYSTEMTIME st;FileTimeToSystemTime(&f2,&st);wchar_t d[16];swprintf(d,16,L"%04d-%02d-%02d",st.wYear,st.wMonth,st.wDay);
+        if(httpGet(wstring(L"https://api.tvmaze.com/schedule/web?date=")+d,b)){J j=jsonOf(b);for(auto&e:j.a)take(e["_embedded"]["show"]);}
+        if(httpGet(wstring(L"https://api.tvmaze.com/schedule?country=US&date=")+d,b)){J j=jsonOf(b);for(auto&e:j.a)take(e["show"]);}
+        if(back>=2&&found.size()>=24)break;}
+      std::stable_sort(found.begin(),found.end(),[](const std::pair<int,Card>&x,const std::pair<int,Card>&y){return x.first>y.first;});
+      for(auto&p:found){out.push_back(p.second);if(out.size()>=24)break;}ok=!out.empty();}
+    out.erase(std::remove_if(out.begin(),out.end(),[](const Card&c){return gCyrTitle(c.title);}),out.end());
     if(cat==1)for(auto&c:out)c.img2.clear();
     {std::lock_guard<std::mutex>l(gDiscMx);gHome[cat]=out;gHomeState[cat]=ok?2:3;}PostMessageW(gWnd,WM_APP+16,0,0);
     if(cat!=1&&ok)for(size_t i=0;i<out.size();i++){if(out[i].rating>0)continue;string id=out[i].id;wstring ttl=out[i].title;
@@ -966,7 +975,7 @@ static void doSearch(){
   std::thread([e,q,fin]{string b;std::vector<Card>o;std::set<wstring>s;if(httpGet(L"https://store.steampowered.com/api/storesearch/?l=english&cc=us&term="+e,b)){J j=jsonOf(b);parseSteam(j["items"],o,s);}
     if(o.size()>10)o.resize(10);{std::lock_guard<std::mutex>l(gDiscMx);if(gQuery==q)gRes.insert(gRes.end(),o.begin(),o.end());}fin();}).detach();
 }
-static std::vector<Card>gFran;static std::vector<Card>gSimilar;static std::vector<int>gSeasonCnt;static int gSeason=0,gEp=0;static bool gCyr(const wstring&n){for(wchar_t ch:n)if(ch>=0x400&&ch<=0x4FF)return true;return false;}
+static std::vector<Card>gFran;static std::vector<Card>gSimilar;static std::vector<int>gSeasonCnt;static int gSeason=0,gEp=0,gEpPage=-1;static bool gCyr(const wstring&n){for(wchar_t ch:n)if(ch>=0x400&&ch<=0x4FF)return true;return false;}
 static bool ruLike(const wstring&n){wstring l=n;for(auto&ch:l)ch=towlower(ch);for(wchar_t ch:l)if(ch==0x456||ch==0x457||ch==0x454||ch==0x491)return false;for(auto k:{L"ukr",L"укр",L"ua dub",L"ua.",L"украин"})if(l.find(k)!=wstring::npos)return false;if(gCyr(n))return true;for(auto k:{L"rus",L"dub",L"lostfilm",L"hdrezka",L"kinozal",L"rutor",L"newstudio",L"baibako"})if(l.find(k)!=wstring::npos)return true;return false;}
 static void rutorSearch(const wstring&q,std::vector<TorRes>&out,std::set<string>&seen){
   string b;bool ok=httpGet(L"https://rutor.info/search/0/0/000/0/"+urlEncW(q),b);if(!ok)ok=httpGet(L"https://rutor.is/search/0/0/000/0/"+urlEncW(q),b);if(!ok)return;
@@ -1162,7 +1171,7 @@ static void loadGameSeries(const Card&c){
     {std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title!=name||gDet.kind!=1)return;gFran=v;}PostMessageW(gWnd,WM_APP+16,0,0);}).detach();
 }
 static void openCard(const Card&c){
-  {std::lock_guard<std::mutex>l(gDiscMx);gDet=c;gDetOn=true;gDiscScroll=0;gDiscTarget=0;gSimilar.clear();gFran.clear();gSeasonCnt.clear();gSeason=0;gEp=0;gSpec.clear();}
+  {std::lock_guard<std::mutex>l(gDiscMx);gDet=c;gDetOn=true;gDiscScroll=0;gDiscTarget=0;gSimilar.clear();gFran.clear();gSeasonCnt.clear();gSeason=0;gEp=0;gSpec.clear();}gEpPage=-1;
   loadTors(c.title,c.kind,L"");if(c.kind==1){checkSpecs(c);loadGameSeries(c);}
   if(c.kind!=1){wstring name=c.title;string selfId=c.id;int kd=c.kind;std::thread([name,selfId,kd]{
       wstring base=name;size_t p=base.find(L':');if(p!=wstring::npos&&p>2)base=base.substr(0,p);p=base.find(L" - ");if(p!=wstring::npos&&p>2)base=base.substr(0,p);
@@ -1269,7 +1278,7 @@ static void blitRound(HDC d,const std::shared_ptr<G::Bitmap>&bm,int x,int y,int 
     for(int i=0;i<bh;i++)memcpy((char*)bits+(size_t)i*bw*4,(const char*)bd.Scan0+(ptrdiff_t)i*bd.Stride,(size_t)bw*4);bm->UnlockBits(&bd);
     HDC mdc=CreateCompatibleDC(d);Dib e={bm,mdc,hb,SelectObject(mdc,hb)};q=gDib.insert({bm.get(),e}).first;}
   BLENDFUNCTION f={AC_SRC_OVER,0,255,AC_SRC_ALPHA};AlphaBlend(d,x,y,w,h,q->second.dc,0,0,w,h,f);}
-static wstring subOf(const Card&c){wstring r=c.sub;if(c.rating>0){wchar_t b[16];swprintf(b,16,L"%.1f",c.rating);r+=wstring(L"  ·  ★ ")+b;}if(!c.rt.empty())r+=L"  ·  RT "+c.rt;return r;}
+static wstring subOf(const Card&c){wstring r=c.sub;if(c.kind==3)r=tr(L"Actor / actress",L"Актёр / актриса");else if(r==L"Search"||r==L"Поиск")r=tr(L"Search",L"Поиск");else{size_t p=r.find(L" · ");r=kindSub(c.kind,p==wstring::npos?L"":r.substr(p+3));}if(c.rating>0){wchar_t b[16];swprintf(b,16,L"%.1f",c.rating);r+=wstring(L"  ·  ★ ")+b;}if(!c.rt.empty())r+=L"  ·  RT "+c.rt;return r;}
 static bool suspiciousTor(const TorRes&t,int kind){wstring l=t.name;for(auto&ch:l)ch=towlower(ch);for(auto k:{L".exe",L".scr",L".msi",L".bat",L".apk",L"keygen",L"activator",L"codec",L"installer"})if(l.find(k)!=wstring::npos&&!(kind==1&&wstring(k)==L".exe"))return true;if(kind!=1&&t.size>0&&t.size<30LL*1024*1024)return true;return false;}
 template<class A>static std::vector<string>relPaths(const A&files,string dir){
   auto norm=[](string&x){for(auto&c:x)if(c=='\\')c='/';};norm(dir);while(!dir.empty()&&dir.back()=='/')dir.pop_back();dir+="/";
@@ -1345,8 +1354,9 @@ static void drawDiscover(HDC d,RECT c){
       gBtns.clear();RECT full={0,0,c.right,c.bottom};
       {G::Graphics g(d);G::SolidBrush dim(G::Color(170,0,0,0));g.FillRectangle(&dim,0,0,c.right,c.bottom);}
       int cw2=P(44),ch2=P(34),gp=P(8),pad=P(22);int bw=std::min((int)P(480),(int)(c.right-2*m));int inner=bw-2*pad;
-      int per=std::max(1,(inner+gp)/(cw2+gp));int nS=(int)sc.size()-1;int rS=(nS+1+per-1)/per;int rE=0;if(cs>0)rE=(sc[cs]+1+per-1)/per;
-      int bh=pad*2+ch2+gp+rS*(ch2+gp)+(cs>0?(P(14)+ch2+gp+rE*(ch2+gp)):0);int bx=(c.right-bw)/2,by=std::max((int)P(80),(int)((c.bottom-bh)/2));
+      int per=std::max(1,(inner+gp)/(cw2+gp));int nS=(int)sc.size()-1;int rS=(nS+1+per-1)/per;int rE=0,nE=cs>0?sc[cs]:0,sizeE=nE,nR=1,rR=0,perR=std::max(1,(inner+gp)/(P(86)+gp));if(cs>0){int fitR=((int)c.bottom-P(100)-pad*2-ch2-gp-rS*(ch2+gp)-P(14)-ch2-gp-2*(ch2+gp))/(ch2+gp);fitR=std::max(2,std::min(7,fitR));int fit=std::max(10,(fitR*per-1)/10*10);if(nE>fit){sizeE=std::max(fit,(nE+perR*3-1)/(perR*3));nR=(nE+sizeE-1)/sizeE;rR=(nR+perR-1)/perR;}rE=(sizeE+1+per-1)/per;}
+      int pg=gEpPage>=0?gEpPage:(ce>0&&sizeE>0?(ce-1)/sizeE:0);if(pg>=nR)pg=nR-1;if(pg<0)pg=0;
+      int bh=pad*2+ch2+gp+rS*(ch2+gp)+(cs>0?(P(14)+ch2+gp+rE*(ch2+gp)+(rR?rR*(ch2+gp)+P(6):0)):0);int bx=(c.right-bw)/2,by=std::max((int)P(80),(int)((c.bottom-bh)/2));
       RECT box={bx,by,bx+bw,by+bh};fill(d,box,16,T(0xFFFFFF,0x1A1A1D),T(0xFFFFFF,0x1A1A1D),T(0xE4E4E7,0x34343A));
       text(d,tr(L"Seasons & episodes",L"Сезоны и серии"),{bx+pad,by+pad,bx+bw-pad-P(40),by+pad+ch2},fText,FG,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
       RECT xr={bx+bw-pad-P(32),by+pad,bx+bw-pad,by+pad+ch2};iconBtn(d,xr,12,87,"",false);
@@ -1354,7 +1364,8 @@ static void drawDiscover(HDC d,RECT c){
       auto chip=[&](const wstring&lb,int cmd,int val,bool on,int w2){if(x+w2>bx+bw-pad){x=bx+pad;y+=ch2+gp;}RECT r={x,y,x+w2,y+ch2};bool hv=PtInRect(&r,gMouse);G::Color f=on?T(0x161618,0xF2F2F3):hv?T(0xE8E8EA,0x2E2E34):T(0xF2F2F4,0x24242A);fill(d,r,10,f,f);text(d,lb,r,fSmall,on?(gDark?RGB(17,17,19):RGB(255,255,255)):FG,DT_CENTER|DT_VCENTER|DT_SINGLELINE);gBtns.push_back({r,cmd,std::to_string(val)});x+=w2+gp;};
       chip(tr(L"All",L"Все"),82,0,cs==0,cw2+P(10));for(int k=1;k<=nS;k++)chip(std::to_wstring(k),82,k,k==cs,cw2);
       if(cs>0){x=bx+pad;y+=ch2+gp+P(14);text(d,tr(L"Episodes",L"Серии"),{bx+pad,y-P(18),bx+bw-pad,y},fSmall,DIM,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
-        chip(tr(L"All",L"Все"),83,0,ce==0,cw2+P(10));for(int k=1;k<=sc[cs];k++)chip(std::to_wstring(k),83,k,k==ce,cw2);}
+        if(rR){for(int q=0;q<nR;q++)chip(std::to_wstring(q*sizeE+1)+L"–"+std::to_wstring(std::min(nE,(q+1)*sizeE)),100,q,q==pg,P(86));x=bx+pad;y+=ch2+gp+P(6);}
+        chip(tr(L"All",L"Все"),83,0,ce==0,cw2+P(10));for(int k=pg*sizeE+1;k<=std::min(nE,(pg+1)*sizeE);k++)chip(std::to_wstring(k),83,k,k==ce,cw2);}
       gBtns.push_back({box,85,""});gBtns.push_back({full,87,""});
     }
     return;
@@ -1450,7 +1461,7 @@ static void drawUpdPill(HDC d,RECT r){
 }
 static void drawModal(HDC d,const RECT&c){
   gBtns.clear();{G::Graphics g(d);G::SolidBrush dim(G::Color(175,0,0,0));g.FillRectangle(&dim,0,0,(int)c.right,(int)c.bottom);}
-  std::vector<wstring>ln;if(gModal==1){wstring all=APP_NOTES;size_t p=0;while(p<all.size()){size_t e=all.find(L'\n',p);if(e==wstring::npos)e=all.size();if(e>p)ln.push_back(all.substr(p,e-p));p=e+1;}}
+  std::vector<wstring>ln;if(gModal==1){wstring all=tr(APP_NOTES_EN,APP_NOTES);size_t p=0;while(p<all.size()){size_t e=all.find(L'\n',p);if(e==wstring::npos)e=all.size();if(e>p)ln.push_back(all.substr(p,e-p));p=e+1;}}
   int pad=P(26),bw=std::min((int)P(500),(int)c.right-P(40)),rowH=P(44);int bh=gModal==1?pad*2+P(40)+(int)ln.size()*rowH+P(52):pad*2+P(130);
   int bx=(c.right-bw)/2,by=std::max(P(20),(int)(c.bottom-bh)/2);RECT box={bx,by,bx+bw,by+bh};fill(d,box,16,T(0xFFFFFF,0x1A1A1D),T(0xFFFFFF,0x1A1A1D),T(0xE4E4E7,0x34343A));
   wstring title=gModal==1?wstring(tr(L"What's new in ",L"Что нового в "))+verName(APP_VERSION):wstring(tr(L"Version ",L"Доступна версия "))+verName((int)gUpdVer)+tr(L" is available",L"");
@@ -2427,7 +2438,7 @@ static void click(POINT p){
       case 73:case 74:case 75:{int k=b.cmd-73;fadeLayer([k]{gHomeCat=k;gDiscScroll=0;gDiscTarget=0;});break;}
       case 77:{if(gDetOn)openCard(gDet);else if(gPage==0){std::lock_guard<std::mutex>l(gDiscMx);for(int q=0;q<3;q++)if(gHomeState[q]==3)gHomeState[q]=0;}InvalidateRect(gWnd,0,FALSE);break;}
       case 78:{Card c;{std::lock_guard<std::mutex>l(gDiscMx);c.title=gQuery;c.kind=0;c.sub=tr(L"Search",L"Поиск");}fadeLayer([c]{openCard(c);});break;}
-      case 82:{int v=atoi(b.gid.c_str());gSeason=v;gEp=0;Card c;{std::lock_guard<std::mutex>l(gDiscMx);c=gDet;}loadTors(c.title,c.kind,epSuffix());break;}
+      case 82:{gEpPage=-1;int v=atoi(b.gid.c_str());gSeason=v;gEp=0;Card c;{std::lock_guard<std::mutex>l(gDiscMx);c=gDet;}loadTors(c.title,c.kind,epSuffix());break;}
       case 83:{int v=atoi(b.gid.c_str());gEp=v;Card c;{std::lock_guard<std::mutex>l(gDiscMx);c=gDet;}loadTors(c.title,c.kind,epSuffix());fadeLayer([]{gPickOn=false;});break;}
       case 86:fadeLayer([]{gPickOn=true;});break;
       case 87:if(gPickOn)fadeLayer([]{gPickOn=false;});break;
@@ -2436,6 +2447,7 @@ static void click(POINT p){
       case 91:{size_t k=(size_t)atoi(b.gid.c_str());if(k<gWatch.size()){wstring p=gWatch[k].path;PostMessageW(gWnd,WM_APP+13,0,(LPARAM)new wstring(p));}break;}
       case 89:{Card c;{std::lock_guard<std::mutex>l(gDiscMx);c=gDet;}bool had=isFollowed(c.title);fadeLayer([c]{followToggle(c.title);});msg(had?tr(L"Stopped following",L"Слежение выключено"):tr(L"New episodes will download automatically",L"Новые серии будут скачиваться сами"));gToastOk=!had;break;}
       case 88:{Card c;{std::lock_guard<std::mutex>l(gDiscMx);c=gDet;}trailerStart(c.title,c.kind);break;}
+      case 100:gEpPage=atoi(b.gid.c_str());InvalidateRect(gWnd,0,FALSE);break;
       case 90:{Card c;bool ok=false;{std::lock_guard<std::mutex>l(gDiscMx);size_t k=(size_t)atoi(b.gid.c_str()+1);std::vector<Card>shown=shownRes();const auto&vec=b.gid[0]=='r'?shown:b.gid[0]=='s'?gSimilar:b.gid[0]=='f'?gFran:gHome[std::min(2,std::max(0,b.gid[0]-'a'))];if(k<vec.size()){c=vec[k];ok=true;}}if(ok)fadeLayer([c]{openCard(c);});break;}
       case 61:{string id=b.gid,nm;{std::lock_guard<std::mutex>l(gMx);for(auto&i:gItems)if(i.gid==id)nm=i.name;}
         string enc;for(unsigned char ch:nm){if(isalnum(ch)||ch=='-'||ch=='_'||ch=='.')enc+=(char)ch;else{char t[8];snprintf(t,8,"%%%02X",ch);enc+=t;}}
@@ -2685,7 +2697,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
       if(onField(l)){SetFocus(gEdit);return 0;}
       {RECT cr0;GetClientRect(h,&cr0);RECT sr0=navSearchRect(cr0);POINT q0={GET_X_LPARAM(l),GET_Y_LPARAM(l)};if(PtInRect(&sr0,q0)&&gInfoId.empty()&&gYtUrl.empty()&&gAsk.empty()&&!gPanel){SetFocus(gSearch);return 0;}}
       POINT p={GET_X_LPARAM(l),GET_Y_LPARAM(l)};RECT cr;GetClientRect(h,&cr);int top=P(144),rh=P(100),bot=cr.bottom-P(58);
-      if(gInfoId.empty()&&gYtUrl.empty()&&gAsk.empty()&&!gPanel&&p.y>=top&&p.y<bot){
+      if(gPage==1&&gInfoId.empty()&&gYtUrl.empty()&&gAsk.empty()&&!gPanel&&p.y>=top&&p.y<bot){
         bool onBtn=false;for(auto&b:gBtns)if(PtInRect(&b.r,p))onBtn=true;
         int idx=(p.y-top+gScroll)/rh;size_t cnt;{std::lock_guard<std::mutex>lm(gMx);cnt=gItems.size();}
         if(!onBtn&&!gMenuOn&&idx>=0&&idx<(int)cnt){gDragIdx=idx;gDragP=p;SetCapture(h);}}
@@ -2693,7 +2705,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_RBUTTONUP:{if(gModal&&!gPlayerOn)return 0;if(onField(l)){SetFocus(gEdit);SendMessageW(gEdit,WM_PASTE,0,0);return 0;}
       POINT p={GET_X_LPARAM(l),GET_Y_LPARAM(l)};RECT cr;GetClientRect(h,&cr);int top=P(144),rh=P(100),bot=cr.bottom-P(58);
       if(gMenuOn){gMenuOn=false;SetTimer(h,14,15,0);}
-      if(gInfoId.empty()&&gYtUrl.empty()&&gAsk.empty()&&!gPanel&&!gPlayerOn&&gOffK<0.1&&p.y>=top&&p.y<bot){
+      if(gPage==1&&gInfoId.empty()&&gYtUrl.empty()&&gAsk.empty()&&!gPanel&&!gPlayerOn&&gOffK<0.1&&p.y>=top&&p.y<bot){
         int idx=(p.y-top+gScroll)/rh;string gid;{std::lock_guard<std::mutex>lm(gMx);if(idx>=0&&idx<(int)gItems.size())gid=gItems[idx].gid;}
         if(!gid.empty())openMenu(gid,p,top+idx*rh-gScroll);}
       InvalidateRect(h,0,FALSE);return 0;}
