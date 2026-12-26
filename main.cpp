@@ -1,3 +1,4 @@
+#include <regex>
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
@@ -882,16 +883,18 @@ static bool httpGet(const wstring&url,string&out){
     WinHttpCloseHandle(s);}
   return ok;
 }
+static std::map<wstring,unsigned>gImgUse;static unsigned gImgTick=0;
+static void trimImgs(){while(gImgs.size()>60){auto old=gImgs.end();unsigned best=~0u;for(auto q=gImgs.begin();q!=gImgs.end();++q)if(q->second&&gImgUse[q->first]<best){best=gImgUse[q->first];old=q;}if(old==gImgs.end())break;gImgUse.erase(old->first);gImgs.erase(old);}}
 static std::shared_ptr<G::Bitmap> getImg(const wstring&url){
   if(url.empty())return nullptr;
-  {std::lock_guard<std::mutex>l(gDiscMx);auto q=gImgs.find(url);if(q!=gImgs.end())return q->second;if(gImgBusy.count(url)||gImgJobs>=6)return nullptr;gImgBusy.insert(url);}
+  {std::lock_guard<std::mutex>l(gDiscMx);gImgUse[url]=++gImgTick;auto q=gImgs.find(url);if(q!=gImgs.end())return q->second;if(gImgBusy.count(url)||gImgJobs>=6)return nullptr;gImgBusy.insert(url);}
   gImgJobs++;
   std::thread([url]{string b;std::shared_ptr<G::Bitmap>res;
     if(httpGet(url,b)&&!b.empty()){IStream*st=0;{HGLOBAL hg=GlobalAlloc(GMEM_MOVEABLE,b.size());if(hg){memcpy(GlobalLock(hg),b.data(),b.size());GlobalUnlock(hg);if(FAILED(CreateStreamOnHGlobal(hg,TRUE,&st))){GlobalFree(hg);st=0;}}}
       if(st){G::Bitmap src(st);if(src.GetLastStatus()==G::Ok&&src.GetWidth()>0){UINT sw=src.GetWidth(),sh=src.GetHeight();float k=sw>360?360.f/sw:1.f;int nw=(int)(sw*k),nh=(int)(sh*k);
           auto bm=std::make_shared<G::Bitmap>(nw,nh,PixelFormat32bppPARGB);G::Graphics g(bm.get());g.SetInterpolationMode(G::InterpolationModeHighQualityBicubic);g.DrawImage(&src,0,0,nw,nh);res=bm;}
         st->Release();}}
-    {std::lock_guard<std::mutex>l(gDiscMx);gImgBusy.erase(url);gImgs[url]=res;}
+    {std::lock_guard<std::mutex>l(gDiscMx);gImgBusy.erase(url);gImgs[url]=res;trimImgs();}
     gImgJobs--;PostMessageW(gWnd,WM_APP+16,0,0);}).detach();
   return nullptr;
 }
@@ -1023,19 +1026,38 @@ static bool wrongKind(const wstring&name,int kind){
   for(auto k:{L"repack",L"fitgirl",L"portable",L"[p]",L"[dodi",L"-codex",L"[gog]"})if(l.find(k)!=wstring::npos)return true;
   return kind==0&&episode;
 }
+static wstring torNorm(const wstring&x){wstring o=L" ";for(wchar_t c:x){if(c==L'\''||c==0x2019)continue;c=towlower(c);if(iswalnum(c)||c==L'-')o+=c;else if(o.back()!=L' ')o+=L' ';}if(o.back()!=L' ')o+=L' ';return o;}
+static bool seriesMatch(const wstring&name,const wstring&title,int sn,int ep){
+  auto flat=[](wstring s){for(auto&c:s)if(c==L'-')c=L' ';size_t z;while((z=s.find(L"  "))!=wstring::npos)s.erase(z,1);return s;};
+  wstring n=torNorm(name),t=flat(torNorm(title));for(auto a:{L" the ",L" a "})if(!t.compare(0,wcslen(a),a)&&t.size()>wcslen(a)){t=t.substr(wcslen(a)-1);break;}
+  if(flat(n).find(t)==wstring::npos)return false;
+  typedef std::wsregex_iterator It;bool anyEp=false,epHit=false,anySeason=false,seasonHit=false;
+  auto num=[](const std::wssub_match&m,int def){return m.matched?std::stoi(m.str()):def;};
+  static const std::wregex E1(L" s(\\d{1,2}) ?e(\\d{1,3})(?:-e?(\\d{1,3}))?"),E2(L" (\\d{1,2})x(\\d{2,3})(?:-(\\d{2,3}))?(?= |-)");
+  for(const std::wregex*r:{&E1,&E2})for(It i(n.begin(),n.end(),*r),e;i!=e;++i){auto&m=*i;int s=num(m[1],0),a=num(m[2],0),b=num(m[3],a);anyEp=true;if(s==sn){seasonHit=true;if(ep>=a&&ep<=b)epHit=true;}}
+  static const std::wregex S1(L" s(\\d{1,2})(?:-s?(\\d{1,2}))?(?= )"),S2(L" (?:seasons?|сезоны?) (\\d{1,2})(?:-(\\d{1,2}))?(?= )"),S3(L" (\\d{1,2})(?:-(\\d{1,2}))? сезоны?(?= )");
+  for(const std::wregex*r:{&S1,&S2,&S3})for(It i(n.begin(),n.end(),*r),e;i!=e;++i){auto&m=*i;int a=num(m[1],0),b=num(m[2],a);anySeason=true;if(sn>=a&&sn<=b)seasonHit=true;}
+  if(!sn){return anyEp||anySeason||n.find(L"complete")!=wstring::npos||n.find(L"сезон")!=wstring::npos||n.find(L"season")!=wstring::npos||n.find(L"серии")!=wstring::npos;}
+  if(!ep)return seasonHit;
+  return anyEp?epHit:seasonHit;
+}
+static std::atomic<int>gTorGen{0};
 static void loadTors(wstring name,int kind,wstring suffix){
+  int gen=++gTorGen;
   {std::lock_guard<std::mutex>l(gDiscMx);gTors.clear();gTorState=1;gDiscScroll=0;gDiscTarget=0;}
   bool ru=gRu;
-  std::thread([name,kind,suffix,ru]{wstring q;for(wchar_t ch:name)q+=iswalnum(ch)?ch:L' ';q+=suffix;
+  std::thread([name,kind,suffix,ru,gen]{wstring q;for(wchar_t ch:name)q+=iswalnum(ch)?ch:L' ';q+=suffix;
     string b;std::vector<TorRes>out;std::set<string>seen;bool ok=false;
     auto run=[&](const wstring&qq){string bb;if(!httpGet(L"https://apibay.org/q.php?cat="+wstring(kind==1?L"400":kind==2?L"0":L"200")+L"&q="+urlEncW(qq),bb))return;ok=true;J j=jsonOf(bb);
       for(auto&it:j.a){string h=it["info_hash"].s;if(h.size()!=40||h.find_first_not_of('0')==string::npos)continue;if(!seen.insert(h).second)continue;TorRes t;t.name=W(it["name"].s);t.hash=h;t.size=_atoi64(it["size"].s.c_str());t.seeds=atoi(it["seeders"].s.c_str());out.push_back(t);}};
     {wstring base=q.substr(0,q.size()-suffix.size());run(q);if(ru){run(q+L" rus");run(q+L" dub");rutorSearch(q,out,seen);if(!out.empty())ok=true;}
-      if(out.empty()&&!suffix.empty()){int sn=0,ep=0;swscanf(suffix.c_str(),L" S%dE%d",&sn,&ep);if(!ep)swscanf(suffix.c_str(),L" S%d",&sn);
-        run(base+L" season "+std::to_wstring(sn));if(ep)run(base+L" "+std::to_wstring(sn)+L"x"+(ep<10?L"0":L"")+std::to_wstring(ep));if(ru)run(base+L" сезон "+std::to_wstring(sn));}}
+      int sn=0,ep=0;if(!suffix.empty()){swscanf(suffix.c_str(),L" S%dE%d",&sn,&ep);if(!ep)swscanf(suffix.c_str(),L" S%d",&sn);}
+      auto strict=[&]{if(kind==2)out.erase(std::remove_if(out.begin(),out.end(),[&](const TorRes&t){return !seriesMatch(t.name,name,sn,ep);}),out.end());};strict();
+      if(out.empty()&&!suffix.empty()){
+        run(base+L" season "+std::to_wstring(sn));if(ep)run(base+L" "+std::to_wstring(sn)+L"x"+(ep<10?L"0":L"")+std::to_wstring(ep));if(ru)run(base+L" сезон "+std::to_wstring(sn));strict();}}
     out.erase(std::remove_if(out.begin(),out.end(),[kind](const TorRes&t){return wrongKind(t.name,kind);}),out.end());
     std::stable_sort(out.begin(),out.end(),[ru](const TorRes&a,const TorRes&b){bool pa=ruLike(a.name)==ru,pb=ruLike(b.name)==ru;if(pa!=pb)return pa;return a.seeds>b.seeds;});if(out.size()>40)out.resize(40);
-    {std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name&&gDet.kind==kind){gTors=out;gTorState=ok?2:3;}}PostMessageW(gWnd,WM_APP+16,0,0);}).detach();
+    {std::lock_guard<std::mutex>l(gDiscMx);if(gen==gTorGen&&gDet.title==name&&gDet.kind==kind){gTors=out;gTorState=ok?2:3;}}PostMessageW(gWnd,WM_APP+16,0,0);}).detach();
 }
 static wstring epSuffix(){if(!gSeason)return L"";wchar_t b[24];if(gEp)swprintf(b,24,L" S%02dE%02d",gSeason,gEp);else swprintf(b,24,L" S%02d",gSeason);return b;}
 static wstring gSpec;static int gSpecLv=0;
@@ -1265,13 +1287,13 @@ static std::shared_ptr<G::Bitmap> roundPoster(const wstring&url,int w,int h,int 
   path.AddArc(L0,T0,rd*2,rd*2,180,90);path.AddArc(L0+W0-rd*2,T0,rd*2,rd*2,270,90);path.AddArc(L0+W0-rd*2,T0+H0-rd*2,rd*2,rd*2,0,90);path.AddArc(L0,T0+H0-rd*2,rd*2,rd*2,90,90);path.CloseFigure();
   g.SetClip(&path);float iw=(float)src->GetWidth(),ih=(float)src->GetHeight(),ar=W0/H0,sw=iw,sh=ih,sx=0,sy=0;if(iw/ih>ar){sw=ih*ar;sx=(iw-sw)/2;}else{sh=iw/ar;sy=(ih-sh)/2;}
   g.DrawImage(src.get(),G::RectF(0,0,W0,H0),sx,sy,sw,sh,G::UnitPixel);
-  gRound[key]=bm;return bm;
+  if(gRound.size()>=90)gRound.clear();gRound[key]=bm;return bm;
 }
 struct Dib{std::shared_ptr<G::Bitmap>keep;HDC dc;HBITMAP bm;HGDIOBJ old;};static std::map<G::Bitmap*,Dib>gDib;
 static void blitRound(HDC d,const std::shared_ptr<G::Bitmap>&bm,int x,int y,int w,int h){
   auto q=gDib.find(bm.get());
   if(q==gDib.end()){
-    if(gDib.size()>200){for(auto&kv:gDib){SelectObject(kv.second.dc,kv.second.old);DeleteObject(kv.second.bm);DeleteDC(kv.second.dc);}gDib.clear();}
+    if(gDib.size()>90){for(auto&kv:gDib){SelectObject(kv.second.dc,kv.second.old);DeleteObject(kv.second.bm);DeleteDC(kv.second.dc);}gDib.clear();}
     int bw=(int)bm->GetWidth(),bh=(int)bm->GetHeight();BITMAPINFO bi={};bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);bi.bmiHeader.biWidth=bw;bi.bmiHeader.biHeight=-bh;bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;
     void*bits=0;HBITMAP hb=CreateDIBSection(0,&bi,DIB_RGB_COLORS,&bits,0,0);if(!hb)return;
     G::BitmapData bd;G::Rect rc(0,0,bw,bh);if(bm->LockBits(&rc,G::ImageLockModeRead,PixelFormat32bppPARGB,&bd)!=G::Ok){DeleteObject(hb);return;}
