@@ -876,7 +876,7 @@ static bool httpGet(const wstring&url,string&out){
   if(s){DWORD dc=WINHTTP_DECOMPRESSION_FLAG_ALL;WinHttpSetOption(s,WINHTTP_OPTION_DECOMPRESSION,&dc,sizeof dc);WinHttpSetTimeouts(s,6000,6000,9000,12000);
     HINTERNET c=WinHttpConnect(s,host,uc.nPort,0);
     if(c){HINTERNET r=WinHttpOpenRequest(c,L"GET",(wstring(path)+extra).c_str(),0,0,0,uc.nScheme==INTERNET_SCHEME_HTTPS?WINHTTP_FLAG_SECURE:0);
-      if(r){if(WinHttpSendRequest(r,0,0,0,0,0,0)&&WinHttpReceiveResponse(r,0)){DWORD st=0,sz=sizeof st;WinHttpQueryHeaders(r,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,0,&st,&sz,0);
+      if(r){if(url.find(L"graphql")!=wstring::npos)WinHttpAddRequestHeaders(r,L"Content-Type: application/json",(DWORD)-1,WINHTTP_ADDREQ_FLAG_ADD);if(WinHttpSendRequest(r,0,0,0,0,0,0)&&WinHttpReceiveResponse(r,0)){DWORD st=0,sz=sizeof st;WinHttpQueryHeaders(r,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,0,&st,&sz,0);
           if(st==200){char buf[16384];DWORD n;while(WinHttpReadData(r,buf,sizeof buf,&n)&&n){out.append(buf,n);if(out.size()>8000000)break;}ok=true;}}
         WinHttpCloseHandle(r);}
       WinHttpCloseHandle(c);}
@@ -911,7 +911,7 @@ static void popularGames(std::vector<Card>&out,std::set<wstring>&seen){
 }
 static void parseTv(const J&show,std::vector<Card>&out,std::set<wstring>&seen){
   string nm=show["name"].s;if(nm.empty())return;{string lg=show["language"].s;if(lg=="Japanese"||lg=="Korean"||lg=="Chinese")return;for(auto&gn:show["genres"].a)if(gn.s=="Anime")return;}wstring t=W(nm);if(!seen.insert(t).second)return;
-  Card c;c.title=t;c.kind=2;c.sub=kindSub(2,yearOf(show["premiered"].s));c.img=W(show["image"]["medium"].s);c.rating=atof(show["rating"]["average"].s.c_str());out.push_back(c);
+  Card c;c.title=t;c.kind=2;c.sub=kindSub(2,yearOf(show["premiered"].s));c.img=W(show["image"]["medium"].s);c.id=show["externals"]["imdb"].s;out.push_back(c);
 }
 static void parseMovies(const J&arr,std::vector<Card>&out,std::set<wstring>&seen){
   for(auto&it:arr.a){string nm=it["trackName"].s;if(nm.empty())continue;wstring t=W(nm);if(!seen.insert(t).second)continue;
@@ -920,12 +920,17 @@ static void parseMovies(const J&arr,std::vector<Card>&out,std::set<wstring>&seen
 static J jsonOf(const string&b){const char*p=b.c_str();return parse(p);}
 static string gOmdbKey;
 static void loadOmdbKey(){static bool done=false;if(done)return;done=true;wchar_t me[MAX_PATH];GetModuleFileNameW(0,me,MAX_PATH);wstring p=me;size_t k=p.find_last_of(L"\\/");p=p.substr(0,k+1)+L"omdb.key";HANDLE f=CreateFileW(p.c_str(),GENERIC_READ,FILE_SHARE_READ,0,OPEN_EXISTING,0,0);if(f==INVALID_HANDLE_VALUE)return;char b[64]={0};DWORD n=0;ReadFile(f,b,63,&n,0);CloseHandle(f);for(char*q=b;*q;q++)if(*q=='\r'||*q=='\n'||*q==' ')*q=0;gOmdbKey=b;}
+static string findImdb(const wstring&title,int kind){
+  wstring lq=title;for(auto&ch:lq)ch=towlower(ch);if(lq.empty())return "";wstring first=lq.substr(0,1);if(!iswalnum(first[0]))first=L"x";string bb;
+  if(httpGet(L"https://v3.sg.media-imdb.com/suggestion/"+first+L"/"+urlEncW(lq)+L".json",bb)){J j=jsonOf(bb);for(auto&it:j["d"].a){string q=it["qid"].s,x=it["id"].s;if(x.compare(0,2,"tt")==0&&(kind==2?q.find("Series")!=string::npos:q=="movie"||q=="tvMovie"))return x;}}
+  return "";
+}
 static void fetchRatings(const string&id,double&rating,wstring&rt){
   string bb;rating=0;rt.clear();loadOmdbKey();
   if(!gOmdbKey.empty()&&httpGet(L"https://www.omdbapi.com/?i="+W(id)+L"&apikey="+W(gOmdbKey),bb)){J j=jsonOf(bb);rating=atof(j["imdbRating"].s.c_str());for(auto&r:j["Ratings"].a)if(r["Source"].s=="Rotten Tomatoes")rt=W(r["Value"].s);}
+  if(rating<=0)for(auto t:{L"movie",L"series"}){if(httpGet(wstring(L"https://v3-cinemeta.strem.io/meta/")+t+L"/"+W(id)+L".json",bb)){J j=jsonOf(bb);rating=atof(j["meta"]["imdbRating"].s.c_str());if(rating>0)break;}}
   if(rating<=0&&httpGet(L"https://caching.graphql.imdb.com/?operationName=R&query=query%20R%7Btitle(id%3A%22"+W(id)+L"%22)%7BratingsSummary%7BaggregateRating%7D%7D%7D",bb)){J j=jsonOf(bb);rating=atof(j["data"]["title"]["ratingsSummary"]["aggregateRating"].s.c_str());}
   if(rating<=0&&httpGet(L"https://api.imdbapi.dev/titles/"+W(id),bb)){J j=jsonOf(bb);rating=atof(j["rating"]["aggregateRating"].s.c_str());}
-  if(rating<=0&&httpGet(L"https://api.tvmaze.com/lookup/shows?imdb="+W(id),bb)){J j=jsonOf(bb);rating=atof(j["rating"]["average"].s.c_str());}
   if(rating<=0&&httpGet(L"https://imdb.iamidiotareyoutoo.com/search?tt="+W(id),bb)){size_t p=bb.find("\"ratingValue\":");if(p!=string::npos)rating=atof(bb.c_str()+p+14);}
   if(rating<=0&&httpGet(L"https://www.imdb.com/title/"+W(id)+L"/",bb)){size_t p=bb.find("\"ratingValue\":");if(p!=string::npos)rating=atof(bb.c_str()+p+14);}
 }
@@ -956,7 +961,7 @@ static void loadHome(int cat){
     if(cat==1)for(auto&c:out)c.img2.clear();
     {std::lock_guard<std::mutex>l(gDiscMx);gHome[cat]=out;gHomeState[cat]=ok?2:3;}PostMessageW(gWnd,WM_APP+16,0,0);
     if(cat!=1&&ok)for(size_t i=0;i<out.size();i++){if(out[i].rating>0)continue;string id=out[i].id;wstring ttl=out[i].title;
-      if(id.empty()){wstring lq=ttl;for(auto&ch:lq)ch=towlower(ch);wstring first=lq.substr(0,1);if(!iswalnum(first[0]))first=L"x";string bb;if(httpGet(L"https://v3.sg.media-imdb.com/suggestion/"+first+L"/"+urlEncW(lq)+L".json",bb)){J j=jsonOf(bb);for(auto&it:j["d"].a){string q=it["qid"].s,x=it["id"].s;if(x.compare(0,2,"tt")==0&&!q.empty()&&q.find("videoGame")==string::npos){id=x;break;}}}}
+      if(id.empty())id=findImdb(ttl,cat==0?0:2);
       if(id.empty())continue;double r;wstring rs;fetchRatings(id,r,rs);
       {std::lock_guard<std::mutex>l(gDiscMx);for(auto&x:gHome[cat])if(x.title==ttl){x.id=id;x.rating=r;x.rt=rs;}}PostMessageW(gWnd,WM_APP+16,0,0);}}).detach();
 }
@@ -1001,6 +1006,43 @@ static bool isFollowed(const wstring&t){std::lock_guard<std::mutex>l(gFolMx);for
 static void followToggle(const wstring&t){{std::lock_guard<std::mutex>l(gFolMx);bool had=false;for(size_t i=0;i<gFollow.size();i++)if(gFollow[i].title==t){gFollow.erase(gFollow.begin()+i);had=true;break;}if(!had){Follow f;f.title=t;gFollow.push_back(f);}followSave();}gFolKick=true;}
 static bool latestAired(const wstring&name,int&S,int&E){string b;if(!httpGet(L"https://api.tvmaze.com/singlesearch/shows?embed=episodes&q="+urlEncW(name),b))return false;J j=jsonOf(b);SYSTEMTIME st;GetLocalTime(&st);char today[16];snprintf(today,16,"%04d-%02d-%02d",st.wYear,st.wMonth,st.wDay);S=0;E=0;
   for(auto&e:j["_embedded"]["episodes"].a){string ad=e["airdate"].s;if(ad.empty()||ad>today)continue;int sn=atoi(e["season"].s.c_str()),en=atoi(e["number"].s.c_str());if(sn>S||(sn==S&&en>E)){S=sn;E=en;}}return S>0;}
+static wstring torNorm(const wstring&x){wstring o=L" ";for(wchar_t c:x){if(c==L'\''||c==0x2019)continue;if(c>=0x410&&c<=0x42F)c+=32;else if(c==0x401)c=0x451;else c=towlower(c);if(iswalnum(c)||(c>=0x430&&c<=0x451)||c==L'-')o+=c;else if(o.back()!=L' ')o+=L' ';}if(o.back()!=L' ')o+=L' ';return o;}
+static std::vector<wstring>torWords(const wstring&x){std::vector<wstring>v;wstring w;for(wchar_t c:torNorm(x)){if(c==L' '){if(!w.empty()&&w!=L"-")v.push_back(w);w.clear();}else w+=c;}return v;}
+static bool sameShow(const wstring&raw,const wstring&title,int&absEp,int kind=2,int year=0){
+  auto plain=[](const wstring&x){std::vector<wstring>v;for(auto&w:torWords(x)){size_t a=0;while(a<w.size()){size_t b=w.find(L'-',a);if(b==wstring::npos)b=w.size();if(b>a)v.push_back(w.substr(a,b-a));a=b+1;}}return v;};
+  std::vector<wstring>t=plain(title);if(t.size()>1&&(t[0]==L"the"||t[0]==L"a"))t.erase(t.begin());
+  if(title.find(L'(')!=wstring::npos&&t.size()>1&&t.back().size()==4&&(t.back().compare(0,2,L"19")==0||t.back().compare(0,2,L"20")==0))t.pop_back();
+  if(t.empty())return false;
+  static const std::wregex Site(L"^\\s*(\\[[^\\]]*\\]\\s*|www\\.\\S+\\s*-\\s*)+"),Next(L"(19|20)\\d\\d|s\\d{1,2}(e\\d{1,3})?(-.*)?|\\d{1,2}x\\d{2,3}(-.*)?|seasons?|сезон.*|сери.*|complete|\\d{1,4}(-\\d{1,4})?|us|uk|480p|720p|1080p|2160p|web|web-dl|webrip|bluray|bdrip|hdtv");
+  static const std::wregex Film(L"(19|20)\\d\\d|480p|720p|1080p|2160p|4k|uhd|web|web-dl|webrip|bluray|blu-ray|bdrip|brrip|bdremux|remux|hdrip|dvdrip|hdtv|hdcam|camrip|cam|ts|telesync|hdts|hc|rus|ru|eng|multi|dual|extended|unrated|imax|remastered|directors|theatrical|final|repack|proper|x264|x265|hevc|h264|amzn|nf"),
+    Game(L"(19|20)\\d\\d|v\\d.*|[bu]\\d+|build|update|repack|fitgirl|dodi|elamigos|xatab|portable|gog|steamrip|steam|rip|pc|multi\\d*|x64|x86|win|windows|eng|rus|ru|en|deluxe|gold|ultimate|complete|definitive|goty|game|premium|enhanced|remastered|legacy|special|collectors|anniversary|digital|edition|directors|incl|dlcs?|all|codex|skidrow|flt|rune|tenoke|plaza|empress|razor1911|p");
+  const std::wregex&after=kind==0?Film:kind==1?Game:Next;
+  wstring name=std::regex_replace(raw,Site,L"");
+  if(kind==1){for(auto&ch:name)if(ch==L'['||ch==L'('||ch==L'+'||ch==L'|')ch=L'/';else if(ch==L'-')ch=L' ';}
+  for(size_t a=0;a<=name.size();){size_t b=name.find(L'/',a);if(b==wstring::npos)b=name.size();
+    std::vector<wstring>w=plain(name.substr(a,b-a)),orig=torWords(name.substr(a,b-a));a=b+1;
+    for(size_t i=0;i+t.size()<=w.size();i++){if(!std::equal(t.begin(),t.end(),w.begin()+i))continue;
+      bool head=true;for(size_t k=0;k<i;k++){auto&p=w[k];bool cyr=false;for(wchar_t c:p)if(c>=0x400&&c<=0x52F)cyr=true;if(!cyr&&p!=L"the"&&p!=L"a"&&p!=L"marvel"&&p!=L"marvels"&&p!=L"dc"&&p!=L"dcs"&&p!=L"clancys"&&p!=L"tom"&&p!=L"sid"&&p!=L"meiers")head=false;}
+      if(!head)continue;size_t j=i+t.size();if(j>=w.size())return true;
+      for(auto&o:orig)if(o.compare(0,w[j].size(),w[j])==0&&std::regex_match(o,after)){if(kind==0&&year&&o.size()==4&&(!o.compare(0,2,L"19")||!o.compare(0,2,L"20"))&&abs(std::stoi(o)-year)>1)break;if(o.size()<=4&&o.find_first_not_of(L"0123456789")==wstring::npos&&!(o.size()==4&&(!o.compare(0,2,L"19")||!o.compare(0,2,L"20"))))absEp=std::stoi(o);return true;}
+      if(w[j]==L"the"&&j+1<w.size()&&w[j+1]==L"complete")return true;
+    }}
+  return false;
+}
+static bool seriesMatch(const wstring&name,const wstring&title,int sn,int ep){
+  int absEp=-1;if(!sameShow(name,title,absEp))return false;
+  wstring n=torNorm(name);
+  typedef std::wsregex_iterator It;bool anyEp=false,epHit=false,anySeason=false,seasonHit=false;
+  auto num=[](const std::wssub_match&m,int def){return m.matched?std::stoi(m.str()):def;};
+  static const std::wregex E1(L" s(\\d{1,2}) ?e(\\d{1,3})(?:-e?(\\d{1,3}))?"),E2(L" (\\d{1,2})x(\\d{2,3})(?:-(\\d{2,3}))?(?= |-)");
+  for(const std::wregex*r:{&E1,&E2})for(It i(n.begin(),n.end(),*r),e;i!=e;++i){auto&m=*i;int s=num(m[1],0),a=num(m[2],0),b=num(m[3],a);anyEp=true;if(s==sn){seasonHit=true;if(ep>=a&&ep<=b)epHit=true;}}
+  static const std::wregex S1(L" s(\\d{1,2})(?:-s?(\\d{1,2}))?(?= )"),S2(L" (?:seasons?|сезоны?) (\\d{1,2})(?:-(\\d{1,2}))?(?= )"),S3(L" (\\d{1,2})(?:-(\\d{1,2}))? сезоны?(?= )");
+  for(const std::wregex*r:{&S1,&S2,&S3})for(It i(n.begin(),n.end(),*r),e;i!=e;++i){auto&m=*i;int a=num(m[1],0),b=num(m[2],a);anySeason=true;if(sn>=a&&sn<=b)seasonHit=true;}
+  if(!anyEp&&!anySeason&&absEp>=0)return !sn||(sn==1&&(!ep||ep==absEp));
+  if(!sn){return anyEp||anySeason||n.find(L"complete")!=wstring::npos||n.find(L"сезон")!=wstring::npos||n.find(L"season")!=wstring::npos||n.find(L"сери")!=wstring::npos;}
+  if(!ep)return seasonHit;
+  return anyEp?epHit:seasonHit;
+}
 static void followCheck(){
   std::vector<Follow>copy;{std::lock_guard<std::mutex>l(gFolMx);copy=gFollow;}bool ru=gRu;
   for(auto&f:copy){int S,E;if(!latestAired(f.title,S,E))continue;
@@ -1011,6 +1053,7 @@ static void followCheck(){
     auto run=[&](const wstring&qq){string bb;if(!httpGet(L"https://apibay.org/q.php?cat=0&q="+urlEncW(qq),bb))return;J j=jsonOf(bb);for(auto&it:j.a){string h=it["info_hash"].s;if(h.size()!=40||h.find_first_not_of('0')==string::npos||!seen.insert(h).second)continue;TorRes t;t.name=W(it["name"].s);t.hash=h;t.size=_atoi64(it["size"].s.c_str());t.seeds=atoi(it["seeders"].s.c_str());out.push_back(t);}};
     run(q);if(ru){run(q+L" rus");rutorSearch(q,out,seen);}
     out.erase(std::remove_if(out.begin(),out.end(),[](const TorRes&t){return t.seeds<2||t.size<100LL*1024*1024;}),out.end());
+    out.erase(std::remove_if(out.begin(),out.end(),[&](const TorRes&t){return !seriesMatch(t.name,f.title,S,E);}),out.end());
     std::stable_sort(out.begin(),out.end(),[ru](const TorRes&a,const TorRes&b){bool pa=ruLike(a.name)==ru,pb=ruLike(b.name)==ru;if(pa!=pb)return pa;return a.seeds>b.seeds;});
     if(out.empty())continue;
     string enc;for(unsigned char ch:U(out[0].name)){if(isalnum(ch)||ch=='-'||ch=='_'||ch=='.')enc+=(char)ch;else{char x[8];snprintf(x,8,"%%%02X",ch);enc+=x;}}
@@ -1026,33 +1069,20 @@ static bool wrongKind(const wstring&name,int kind){
   for(auto k:{L"repack",L"fitgirl",L"portable",L"[p]",L"[dodi",L"-codex",L"[gog]"})if(l.find(k)!=wstring::npos)return true;
   return kind==0&&episode;
 }
-static wstring torNorm(const wstring&x){wstring o=L" ";for(wchar_t c:x){if(c==L'\''||c==0x2019)continue;c=towlower(c);if(iswalnum(c)||c==L'-')o+=c;else if(o.back()!=L' ')o+=L' ';}if(o.back()!=L' ')o+=L' ';return o;}
-static bool seriesMatch(const wstring&name,const wstring&title,int sn,int ep){
-  auto flat=[](wstring s){for(auto&c:s)if(c==L'-')c=L' ';size_t z;while((z=s.find(L"  "))!=wstring::npos)s.erase(z,1);return s;};
-  wstring n=torNorm(name),t=flat(torNorm(title));for(auto a:{L" the ",L" a "})if(!t.compare(0,wcslen(a),a)&&t.size()>wcslen(a)){t=t.substr(wcslen(a)-1);break;}
-  if(flat(n).find(t)==wstring::npos)return false;
-  typedef std::wsregex_iterator It;bool anyEp=false,epHit=false,anySeason=false,seasonHit=false;
-  auto num=[](const std::wssub_match&m,int def){return m.matched?std::stoi(m.str()):def;};
-  static const std::wregex E1(L" s(\\d{1,2}) ?e(\\d{1,3})(?:-e?(\\d{1,3}))?"),E2(L" (\\d{1,2})x(\\d{2,3})(?:-(\\d{2,3}))?(?= |-)");
-  for(const std::wregex*r:{&E1,&E2})for(It i(n.begin(),n.end(),*r),e;i!=e;++i){auto&m=*i;int s=num(m[1],0),a=num(m[2],0),b=num(m[3],a);anyEp=true;if(s==sn){seasonHit=true;if(ep>=a&&ep<=b)epHit=true;}}
-  static const std::wregex S1(L" s(\\d{1,2})(?:-s?(\\d{1,2}))?(?= )"),S2(L" (?:seasons?|сезоны?) (\\d{1,2})(?:-(\\d{1,2}))?(?= )"),S3(L" (\\d{1,2})(?:-(\\d{1,2}))? сезоны?(?= )");
-  for(const std::wregex*r:{&S1,&S2,&S3})for(It i(n.begin(),n.end(),*r),e;i!=e;++i){auto&m=*i;int a=num(m[1],0),b=num(m[2],a);anySeason=true;if(sn>=a&&sn<=b)seasonHit=true;}
-  if(!sn){return anyEp||anySeason||n.find(L"complete")!=wstring::npos||n.find(L"сезон")!=wstring::npos||n.find(L"season")!=wstring::npos||n.find(L"серии")!=wstring::npos;}
-  if(!ep)return seasonHit;
-  return anyEp?epHit:seasonHit;
-}
 static std::atomic<int>gTorGen{0};
 static void loadTors(wstring name,int kind,wstring suffix){
-  int gen=++gTorGen;
+  int gen=++gTorGen;int year=0;bool typed=false;
+  {std::lock_guard<std::mutex>l(gDiscMx);const wstring&sb=gDet.sub;typed=sb==L"Search"||sb==L"Поиск";if(sb.size()>=4){int y=_wtoi(sb.c_str()+sb.size()-4);if(y>1900&&y<2100)year=y;}}
   {std::lock_guard<std::mutex>l(gDiscMx);gTors.clear();gTorState=1;gDiscScroll=0;gDiscTarget=0;}
   bool ru=gRu;
-  std::thread([name,kind,suffix,ru,gen]{wstring q;for(wchar_t ch:name)q+=iswalnum(ch)?ch:L' ';q+=suffix;
+  std::thread([name,kind,suffix,ru,gen,year,typed]{wstring q;for(wchar_t ch:name)q+=iswalnum(ch)?ch:L' ';q+=suffix;
     string b;std::vector<TorRes>out;std::set<string>seen;bool ok=false;
     auto run=[&](const wstring&qq){string bb;if(!httpGet(L"https://apibay.org/q.php?cat="+wstring(kind==1?L"400":kind==2?L"0":L"200")+L"&q="+urlEncW(qq),bb))return;ok=true;J j=jsonOf(bb);
       for(auto&it:j.a){string h=it["info_hash"].s;if(h.size()!=40||h.find_first_not_of('0')==string::npos)continue;if(!seen.insert(h).second)continue;TorRes t;t.name=W(it["name"].s);t.hash=h;t.size=_atoi64(it["size"].s.c_str());t.seeds=atoi(it["seeders"].s.c_str());out.push_back(t);}};
     {wstring base=q.substr(0,q.size()-suffix.size());run(q);if(ru){run(q+L" rus");run(q+L" dub");rutorSearch(q,out,seen);if(!out.empty())ok=true;}
       int sn=0,ep=0;if(!suffix.empty()){swscanf(suffix.c_str(),L" S%dE%d",&sn,&ep);if(!ep)swscanf(suffix.c_str(),L" S%d",&sn);}
-      auto strict=[&]{if(kind==2)out.erase(std::remove_if(out.begin(),out.end(),[&](const TorRes&t){return !seriesMatch(t.name,name,sn,ep);}),out.end());};strict();
+      auto strict=[&]{if(kind==2)out.erase(std::remove_if(out.begin(),out.end(),[&](const TorRes&t){return !seriesMatch(t.name,name,sn,ep);}),out.end());
+        else if((kind==0||kind==1)&&!typed)out.erase(std::remove_if(out.begin(),out.end(),[&](const TorRes&t){int a=-1;return !sameShow(t.name,name,a,kind,year);}),out.end());};strict();
       if(out.empty()&&!suffix.empty()){
         run(base+L" season "+std::to_wstring(sn));if(ep)run(base+L" "+std::to_wstring(sn)+L"x"+(ep<10?L"0":L"")+std::to_wstring(ep));if(ru)run(base+L" сезон "+std::to_wstring(sn));strict();}}
     out.erase(std::remove_if(out.begin(),out.end(),[kind](const TorRes&t){return wrongKind(t.name,kind);}),out.end());
@@ -1211,7 +1241,7 @@ static void openCard(const Card&c){
       if(!httpGet(wstring(L"https://api.imdbapi.dev/titles?types=")+(kd==0?L"MOVIE":L"TV_SERIES")+L"&genres="+W(g)+L"&sortBy=SORT_BY_POPULARITY&sortOrder=ASC&minVoteCount=20000",b))return;J k=jsonOf(b);std::vector<Card>o;
       for(auto&it:k["titles"].a){if(it["id"].s==id)continue;string nm=it["primaryTitle"].s;if(nm.empty()||it["primaryImage"]["url"].s.empty())continue;Card c;c.title=W(nm);c.kind=kd;c.id=it["id"].s;c.sub=kindSub(kd,W(it["startYear"].s));c.rating=atof(it["rating"]["aggregateRating"].s.c_str());wstring u=W(it["primaryImage"]["url"].s);size_t p=u.find(L"._V1_");if(p!=wstring::npos)u=u.substr(0,p)+L"._V1_UX340_.jpg";c.img=u;o.push_back(c);if(o.size()>=8)break;}
       {std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name&&gDet.kind==kd)gSimilar=o;}PostMessageW(gWnd,WM_APP+16,0,0);}).detach();}
-  if(!c.id.empty()&&c.id.compare(0,2,"tt")==0&&(c.rt.empty())){string id=c.id;wstring name=c.title;int kk=c.kind;std::thread([id,name,kk]{double r;wstring rs;fetchRatings(id,r,rs);if(r>0||!rs.empty()){{std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name&&gDet.kind==kk){if(r>0)gDet.rating=r;gDet.rt=rs;}}PostMessageW(gWnd,WM_APP+16,0,0);}}).detach();}
+  if((c.kind==0||c.kind==2)&&(c.id.empty()||c.id.compare(0,2,"tt")==0)&&c.rt.empty()){string cid=c.id;wstring name=c.title;int kk=c.kind;std::thread([cid,name,kk]{string id=cid.empty()?findImdb(name,kk):cid;if(id.empty())return;double r;wstring rs;fetchRatings(id,r,rs);if(r>0||!rs.empty()){{std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name&&gDet.kind==kk){if(r>0)gDet.rating=r;gDet.rt=rs;}}PostMessageW(gWnd,WM_APP+16,0,0);}}).detach();}
   if(c.kind==2){wstring name=c.title;std::thread([name]{string b;if(httpGet(L"https://api.tvmaze.com/singlesearch/shows?embed=episodes&q="+urlEncW(name),b)){J j=jsonOf(b);std::vector<int>cnt;
       for(auto&e:j["_embedded"]["episodes"].a){int sn=atoi(e["season"].s.c_str());if(sn<=0||sn>60)continue;if((int)cnt.size()<=sn)cnt.resize(sn+1,0);cnt[sn]++;}
       std::lock_guard<std::mutex>l(gDiscMx);if(gDet.title==name&&gDet.kind==2)gSeasonCnt=cnt;}PostMessageW(gWnd,WM_APP+16,0,0);}).detach();}
@@ -1300,7 +1330,7 @@ static void blitRound(HDC d,const std::shared_ptr<G::Bitmap>&bm,int x,int y,int 
     for(int i=0;i<bh;i++)memcpy((char*)bits+(size_t)i*bw*4,(const char*)bd.Scan0+(ptrdiff_t)i*bd.Stride,(size_t)bw*4);bm->UnlockBits(&bd);
     HDC mdc=CreateCompatibleDC(d);Dib e={bm,mdc,hb,SelectObject(mdc,hb)};q=gDib.insert({bm.get(),e}).first;}
   BLENDFUNCTION f={AC_SRC_OVER,0,255,AC_SRC_ALPHA};AlphaBlend(d,x,y,w,h,q->second.dc,0,0,w,h,f);}
-static wstring subOf(const Card&c){wstring r=c.sub;if(c.kind==3)r=tr(L"Actor / actress",L"Актёр / актриса");else if(r==L"Search"||r==L"Поиск")r=tr(L"Search",L"Поиск");else{size_t p=r.find(L" · ");r=kindSub(c.kind,p==wstring::npos?L"":r.substr(p+3));}if(c.rating>0){wchar_t b[16];swprintf(b,16,L"%.1f",c.rating);r+=wstring(L"  ·  ★ ")+b;}if(!c.rt.empty())r+=L"  ·  RT "+c.rt;return r;}
+static wstring subOf(const Card&c){wstring r=c.sub;if(c.kind==3)r=tr(L"Actor / actress",L"Актёр / актриса");else if(r==L"Search"||r==L"Поиск")r=tr(L"Search",L"Поиск");else{size_t p=r.find(L" · ");r=kindSub(c.kind,p==wstring::npos?L"":r.substr(p+3));}if(c.rating>0){wchar_t b[16];swprintf(b,16,L"%.1f",c.rating);r+=wstring(L"  ·  IMDb ")+b;}if(!c.rt.empty())r+=L"  ·  RT "+c.rt;return r;}
 static bool suspiciousTor(const TorRes&t,int kind){wstring l=t.name;for(auto&ch:l)ch=towlower(ch);for(auto k:{L".exe",L".scr",L".msi",L".bat",L".apk",L"keygen",L"activator",L"codec",L"installer"})if(l.find(k)!=wstring::npos&&!(kind==1&&wstring(k)==L".exe"))return true;if(kind!=1&&t.size>0&&t.size<30LL*1024*1024)return true;return false;}
 template<class A>static std::vector<string>relPaths(const A&files,string dir){
   auto norm=[](string&x){for(auto&c:x)if(c=='\\')c='/';};norm(dir);while(!dir.empty()&&dir.back()=='/')dir.pop_back();dir+="/";
@@ -1320,7 +1350,8 @@ static void drawCard(HDC d,RECT r,const Card&cd,int cmd,const string&gid){
   if(hv){G::Color e=T(0x161618,0xF2F2F3);G::Graphics g(d);g.SetSmoothingMode(G::SmoothingModeAntiAlias);G::Pen p(e,2.f*P(10)/10.f);G::GraphicsPath path;float rd=P(12),L0=(float)pr.left,T0=(float)pr.top,W0=(float)(pr.right-pr.left),H0=(float)(pr.bottom-pr.top);
     path.AddArc(L0,T0,rd*2,rd*2,180,90);path.AddArc(L0+W0-rd*2,T0,rd*2,rd*2,270,90);path.AddArc(L0+W0-rd*2,T0+H0-rd*2,rd*2,rd*2,0,90);path.AddArc(L0,T0+H0-rd*2,rd*2,rd*2,90,90);path.CloseFigure();g.DrawPath(&p,&path);}
   text(d,cd.title,{r.left,r.top+ph+P(8),r.right,r.top+ph+P(30)},fSmall,FG,DT_LEFT|DT_END_ELLIPSIS|DT_SINGLELINE);
-  text(d,subOf(cd),{r.left,r.top+ph+P(30),r.right,r.top+ph+P(50)},fSmall,DIM,DT_LEFT|DT_END_ELLIPSIS|DT_SINGLELINE);
+  wstring cs=subOf(cd);if(cd.rating>0&&cd.kind<3){size_t p=cs.find(L" · ");if(p!=wstring::npos&&p<cs.find(L"IMDb"))cs=cs.substr(p+3);}
+  text(d,cs,{r.left,r.top+ph+P(30),r.right,r.top+ph+P(50)},fSmall,DIM,DT_LEFT|DT_END_ELLIPSIS|DT_SINGLELINE);
   if(cd.kind<3)gBtns.push_back({r,cmd,gid});
 }
 static void cardMetrics(const RECT&c,int&cw,int&cols,int&gap){int m=P(28);gap=P(18);int avail=c.right-2*m;cols=std::max(1,(int)((avail+gap)/(P(130)+gap)));cw=(avail-gap*(cols-1))/cols;}
@@ -1981,7 +2012,7 @@ static void deleteDownload(string id,bool withFiles){
   closeAsk();removeAnimated(id,gAskTop);
   {std::lock_guard<std::mutex>l(gMx);gHidden.insert(id);for(size_t k=0;k<gItems.size();k++)if(gItems[k].gid==id){gItems.erase(gItems.begin()+k);break;}}
   if(act){if(isYt(id))ytPause(id);else if(isTor(id))run([id]{torCmd("pause\t"+id);});else run([id]{J r;rpc("forcePause",Q(id),r);});}
-  gUndo.on=true;gUndo.id=id;gUndo.dir=dir;gUndo.fl=files;gUndo.files=withFiles;gUndo.wasActive=act;gUndo.until=GetTickCount64()+15000;SetTimer(gWnd,19,200,0);
+  gUndo.on=true;gUndo.id=id;gUndo.dir=dir;gUndo.fl=files;gUndo.files=withFiles;gUndo.wasActive=act;gUndo.until=GetTickCount64()+15000;SetTimer(gWnd,19,15,0);
   InvalidateRect(gWnd,0,FALSE);
 }
 static void changeZoom(int step);
@@ -2667,7 +2698,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_APP+11:{gOffOn=!gOnline;if(gOffOn)gOffStart=GetTickCount64();SetTimer(h,11,16,0);return 0;}
     case WM_APP+10:{wstring*t=(wstring*)l;msg(t->c_str());gToastOk=true;delete t;return 0;}
     case WM_APP+3:{wstring*t=(wstring*)l;msg(t->c_str());delete t;return 0;}
-    case WM_TIMER:if(w==19){if(!gUndo.on){KillTimer(h,19);return 0;}if(GetTickCount64()>=gUndo.until)commitDelete();InvalidateRect(h,0,FALSE);return 0;}if(w==18){RECT c;GetClientRect(h,&c);int st=gChk;ULONGLONG el=GetTickCount64()-gChkAt;if((st==2||st==4)&&el>3000){gChk=0;st=0;}RECT cr;GetClientRect(h,&cr);RECT pr={P(278),cr.bottom-P(52),P(312),cr.bottom-P(18)};POINT mp;GetCursorPos(&mp);ScreenToClient(h,&mp);bool hv=gPanel&&PtInRect(&pr,mp);RECT ir={0,cr.bottom-P(55),P(339),cr.bottom};double was=gChkHv;gChkHv+=((hv?1.0:0.0)-gChkHv)*0.2;if(fabs(gChkHv-(hv?1.0:0.0))<0.02)gChkHv=hv?1.0:0.0;if(!gPanel){KillTimer(h,18);gChkHv=0;return 0;}if(st!=0||was!=gChkHv||el<3200)InvalidateRect(h,&ir,FALSE);return 0;}if(w==17){KillTimer(h,17);wchar_t b[64];if(GetWindowTextW(gSearch,b,64)>=2)PostMessageW(h,WM_APP+17,0,0);return 0;}if(w==16){static ULONGLONG lt=0;ULONGLONG nw=GetTickCount64();double dt=lt&&nw-lt<100?(nw-lt)/1000.0:0.016;lt=nw;gDiscPosD+=(gDiscTarget-gDiscPosD)*(1-exp(-dt*15));if(fabs(gDiscTarget-gDiscPosD)<0.5){gDiscPosD=gDiscTarget;KillTimer(h,16);lt=0;}gDiscScroll=(int)floor(gDiscPosD+0.5);InvalidateRect(h,0,FALSE);UpdateWindow(h);return 0;}if(w==14){static ULONGLONG lt=0;ULONGLONG nw=GetTickCount64();double dt=lt&&nw-lt<200?(nw-lt)/1000.0:0.016;lt=nw;gMenuK+=(gMenuOn?1:-1)*dt/0.15;if(gMenuK>=1){gMenuK=1;if(gMenuOn){KillTimer(h,14);lt=0;}}if(gMenuK<=0){gMenuK=0;if(!gMenuOn){KillTimer(h,14);lt=0;}}gToastFrame=true;InvalidateRect(h,0,FALSE);UpdateWindow(h);return 0;}
+    case WM_TIMER:if(w==19){if(!gUndo.on){KillTimer(h,19);return 0;}static ULONGLONG fullAt=0;ULONGLONG nw=GetTickCount64();if(nw>=gUndo.until){commitDelete();InvalidateRect(h,0,FALSE);return 0;}if(nw-fullAt>=250)fullAt=nw;else gToastFrame=true;InvalidateRect(h,0,FALSE);return 0;}if(w==18){RECT c;GetClientRect(h,&c);int st=gChk;ULONGLONG el=GetTickCount64()-gChkAt;if((st==2||st==4)&&el>3000){gChk=0;st=0;}RECT cr;GetClientRect(h,&cr);RECT pr={P(278),cr.bottom-P(52),P(312),cr.bottom-P(18)};POINT mp;GetCursorPos(&mp);ScreenToClient(h,&mp);bool hv=gPanel&&PtInRect(&pr,mp);RECT ir={0,cr.bottom-P(55),P(339),cr.bottom};double was=gChkHv;gChkHv+=((hv?1.0:0.0)-gChkHv)*0.2;if(fabs(gChkHv-(hv?1.0:0.0))<0.02)gChkHv=hv?1.0:0.0;if(!gPanel){KillTimer(h,18);gChkHv=0;return 0;}if(st!=0||was!=gChkHv||el<3200)InvalidateRect(h,&ir,FALSE);return 0;}if(w==17){KillTimer(h,17);wchar_t b[64];if(GetWindowTextW(gSearch,b,64)>=2)PostMessageW(h,WM_APP+17,0,0);return 0;}if(w==16){static ULONGLONG lt=0;ULONGLONG nw=GetTickCount64();double dt=lt&&nw-lt<100?(nw-lt)/1000.0:0.016;lt=nw;gDiscPosD+=(gDiscTarget-gDiscPosD)*(1-exp(-dt*15));if(fabs(gDiscTarget-gDiscPosD)<0.5){gDiscPosD=gDiscTarget;KillTimer(h,16);lt=0;}gDiscScroll=(int)floor(gDiscPosD+0.5);InvalidateRect(h,0,FALSE);UpdateWindow(h);return 0;}if(w==14){static ULONGLONG lt=0;ULONGLONG nw=GetTickCount64();double dt=lt&&nw-lt<200?(nw-lt)/1000.0:0.016;lt=nw;gMenuK+=(gMenuOn?1:-1)*dt/0.15;if(gMenuK>=1){gMenuK=1;if(gMenuOn){KillTimer(h,14);lt=0;}}if(gMenuK<=0){gMenuK=0;if(!gMenuOn){KillTimer(h,14);lt=0;}}gToastFrame=true;InvalidateRect(h,0,FALSE);UpdateWindow(h);return 0;}
       if(w==15){wchar_t buf[2048]={0};GetWindowTextW(gEdit,buf,2048);wstring t=buf;while(!t.empty()&&iswspace(t.back()))t.pop_back();size_t a=0;while(a<t.size()&&iswspace(t[a]))a++;t=t.substr(a);
         bool same;{std::lock_guard<std::mutex>l(gHintMx);same=t==gHintFor;if(!same){gHintFor=t;gHint.clear();}}
         if(!same&&(t.compare(0,7,L"http://")==0||t.compare(0,8,L"https://")==0||t.compare(0,8,L"magnet:?")==0)){wstring u=t;probeAsync(u,[u](const wstring&r){std::lock_guard<std::mutex>l(gHintMx);if(gHintFor==u)gHint=r;});}
