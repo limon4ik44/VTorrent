@@ -1285,14 +1285,6 @@ static void drawNav(HDC d,RECT c){
   if(!gNavMoving&&tx>=0){gNavX=tx;gNavW=tw;}
   if((!gNavMoving&&tx>=0)||(gNavMoving&&gNavX>=0))flat(d,{(int)(gNavX+0.5),P(54),(int)(gNavX+0.5)+gNavW,P(56)},0x161618,0xF2F2F3,1);
   RECT sr=navSearchRect(c);bool focus=gSearch&&GetFocus()==gSearch;
-  if(gPage!=1){long long sp=0,dn=0,tt=0;int n=0;{std::lock_guard<std::mutex>l(gMx);for(auto&i:gItems)if(i.status=="active"&&i.total>0&&i.done<i.total){n++;sp+=i.speed;dn+=i.done;tt+=i.total;}}
-    int lx=x+P(6),rx=std::min((int)sr.left-P(24),lx+P(260));
-    if(n&&tt>0&&rx-lx>=P(130)){int pct=(int)(dn*100/tt);wstring st=L"↓ "+human(sp)+tr(L"/s",L"/с")+L"  ·  "+std::to_wstring(pct)+L"%";
-      if(sp>0){long long sec=(tt-dn)/sp,mn=(sec+59)/60;if(mn<6000)st+=L"  ·  "+(mn<60?std::to_wstring(mn)+tr(L" min",L" мин"):std::to_wstring(mn/60)+tr(L" h ",L" ч ")+std::to_wstring(mn%60)+tr(L" min",L" мин"));}
-      RECT r={lx-P(10),P(18),rx+P(10),P(58)};bool h3=PtInRect(&r,gMouse);
-      text(d,st,{lx,P(22),rx,P(44)},fSmall,h3?FG:DIM,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
-      flat(d,{lx,P(49),rx,P(51)},0xE8E8EA,0x29292E,1);if(pct)flat(d,{lx,P(49),lx+(rx-lx)*pct/100,P(51)},0x161618,0xF2F2F3,1);
-      gBtns.push_back({r,71,""});}}
   fill(d,sr,12,T(0xF5F5F6,0x1A1A1D),T(0xF5F5F6,0x1A1A1D),focus||gPage==2?T(0xC4C4CA,0x4A4A52):T(0xF5F5F6,0x1A1A1D));
   {G::Graphics g(d);g.SetSmoothingMode(G::SmoothingModeAntiAlias);float q=P(10)/10.f,cx=sr.left+P(20),cy=(sr.top+sr.bottom)/2.f;G::Pen p(T(0x6B6B73,0x9A9AA2),1.7f*q);p.SetEndCap(G::LineCapRound);
     g.DrawEllipse(&p,cx-5.5f*q,cy-6*q,10*q,10*q);g.DrawLine(&p,cx+2*q,cy+2.5f*q,cx+6*q,cy+6.5f*q);}
