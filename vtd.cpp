@@ -144,6 +144,15 @@ static string cmd(const string&line){
   if(c=="stream"&&f.size()>=3){auto h=find(f[1]);if(!h.is_valid())return "ERR none";
     h.set_flags(lt::torrent_flags::sequential_download);{auto v=prioOf(h);int i=atoi(f[2].c_str());if(i>=0&&i<(int)v.size()){v[i]=lt::download_priority_t(7);gPrio[hex(h.info_hashes().get_best())]=v;h.prioritize_files(v);}}
     if(!h.status().is_finished){h.set_flags(lt::torrent_flags::auto_managed);h.resume();}gS->post_torrent_updates();return "OK";}
+  if(c=="ready"&&f.size()>=3){auto h=find(f[1]);if(!h.is_valid())return "ERR none";auto ti=h.torrent_file();if(!ti)return "OK 0 1";
+    int i=atoi(f[2].c_str());auto const&fs=ti->files();if(i<0||i>=fs.num_files())return "ERR file";
+    std::int64_t off=fs.file_offset(lt::file_index_t(i)),size=fs.file_size(lt::file_index_t(i));int pl=ti->piece_length();if(size<=0||pl<=0)return "ERR file";
+    std::int64_t head=std::min<std::int64_t>(size,std::max<std::int64_t>(16<<20,std::min<std::int64_t>(size/50,48<<20))),tail=std::min<std::int64_t>(size,4<<20);
+    int a=(int)(off/pl),b=(int)((off+head-1)/pl),c2=(int)((off+size-tail)/pl),d=(int)((off+size-1)/pl),need=0,have=0;
+    bool seed=h.status().is_seeding;
+    auto look=[&](int p,int ms){need++;if(seed||h.have_piece(lt::piece_index_t(p)))have++;else h.set_piece_deadline(lt::piece_index_t(p),ms);};
+    for(int p=a;p<=b;p++)look(p,500+(p-a)*40);for(int p=std::max(c2,b+1);p<=d;p++)look(p,800);
+    return "OK "+std::to_string(have)+" "+std::to_string(need);}
   if(c=="recheck"&&f.size()>=2){auto h=find(f[1]);if(!h.is_valid())return "ERR none";{std::lock_guard<std::mutex>l(gM);gRecheck.insert(f[1]);}
     h.clear_error();h.set_flags(lt::torrent_flags::auto_managed);h.resume();h.force_recheck();gS->post_torrent_updates();return "OK";}
   if(c=="limit"&&f.size()>=3){lt::settings_pack sp;sp.set_int(lt::settings_pack::download_rate_limit,atoi(f[1].c_str()));sp.set_int(lt::settings_pack::upload_rate_limit,atoi(f[2].c_str()));gS->apply_settings(sp);return "OK";}

@@ -121,10 +121,12 @@ Section "VTorrent"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Loader"
   nsExec::Exec 'taskkill /F /IM vtd.exe'
   nsExec::Exec 'taskkill /F /IM aria2c.exe'
+  nsExec::Exec 'taskkill /F /IM aria2c_old.exe'
   Sleep 300
   SetOutPath "$INSTDIR"
   File /oname=VTorrent.exe "Loader.exe"
   File "aria2c.exe"
+  File "aria2c_old.exe"
   File "aria2-license.txt"
   File "third-party.txt"
   File "repo.txt"
@@ -211,6 +213,7 @@ Section "Uninstall"
   SetShellVarContext all
   Delete "$INSTDIR\VTorrent.exe"
   Delete "$INSTDIR\aria2c.exe"
+  Delete "$INSTDIR\aria2c_old.exe"
   Delete "$INSTDIR\aria2-license.txt"
   Delete "$INSTDIR\third-party.txt"
   Delete "$INSTDIR\repo.txt"

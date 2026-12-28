@@ -1,1 +1,5 @@
+Download button: picks the best option itself (can be turned off in settings)
+Download progress at the top
+Watch while downloading
+Direct links use 64 connections
 Bug fixes
