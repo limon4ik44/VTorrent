@@ -185,7 +185,7 @@ int wmain(int argc,wchar_t**argv){
   WIN32_FIND_DATAW fd;HANDLE fh=FindFirstFileW((std::wstring(argv[1])+L"\\*.resume").c_str(),&fd);
   if(fh!=INVALID_HANDLE_VALUE){do{std::vector<char>b;if(!readF(std::wstring(argv[1])+L"\\"+fd.cFileName,b))continue;lt::error_code ec;
       lt::add_torrent_params p=lt::read_resume_data(lt::span<const char>(b.data(),b.size()),ec);if(ec)continue;{lt::info_hash_t ih=p.info_hashes;if(p.ti)ih=p.ti->info_hashes();if(isDead(ih)){DeleteFileW((std::wstring(argv[1])+L"\\"+fd.cFileName).c_str());continue;}}addTrackers(p);
-      lt::error_code e2;auto h=ses.add_torrent(p,e2);if(!e2)remember(h);{std::lock_guard<std::mutex>lg_(gGM);gGone.erase(hex(h.info_hashes().get_best()));}}while(FindNextFileW(fh,&fd));FindClose(fh);}
+      lt::error_code e2;try{auto h=ses.add_torrent(p,e2);if(!e2&&h.is_valid()){remember(h);std::lock_guard<std::mutex>lg_(gGM);gGone.erase(hex(h.info_hashes().get_best()));}}catch(std::exception&){}}while(FindNextFileW(fh,&fd));FindClose(fh);}
   std::thread al(alerts);
   std::cout.setf(std::ios::unitbuf);string line;
   while(std::getline(std::cin,line)){if(!line.empty()&&line.back()=='\r')line.pop_back();if(line=="quit")break;std::cout<<cmd(line)<<"\n";}
@@ -193,7 +193,8 @@ int wmain(int argc,wchar_t**argv){
   {auto buf=lt::write_session_params_buf(ses.session_state(lt::session_handle::save_dht_state),lt::session_handle::save_dht_state);writeF(dhtFile,buf.data(),buf.size());}
   {std::vector<lt::torrent_handle>hs;{std::lock_guard<std::mutex>l(gM);for(auto&kv:gH)hs.push_back(kv.second);}
    int want=0;for(auto&h:hs)if(h.is_valid()&&h.status().has_metadata){h.save_resume_data(lt::torrent_handle::save_info_dict);want++;}
-   for(int i=0;i<want&&i<200;){std::vector<lt::alert*>v;ses.wait_for_alert(lt::seconds(2));ses.pop_alerts(&v);if(v.empty()&&i>0)break;
+   auto until=lt::clock_type::now()+lt::seconds(5);
+   for(int i=0;i<want&&lt::clock_type::now()<until;){std::vector<lt::alert*>v;ses.wait_for_alert(lt::milliseconds(300));ses.pop_alerts(&v);
      for(auto a:v)if(auto r=lt::alert_cast<lt::save_resume_data_alert>(a)){auto buf=lt::write_resume_data_buf(r->params);if(!gone(hex(r->handle.info_hashes().get_best())))writeF(W(gDir)+L"\\"+W(hex(r->handle.info_hashes().get_best()))+L".resume",buf.data(),buf.size());i++;}
      else if(lt::alert_cast<lt::save_resume_data_failed_alert>(a))i++;}}
   return 0;

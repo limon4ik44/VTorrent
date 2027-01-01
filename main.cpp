@@ -82,9 +82,11 @@ static bool rpc(const string&method,const string&params,J&out){
 static int gLimit=0,gZoom=100;
 static void loadSettings();
 static HANDLE gTorIn=0,gTorOut=0,gTorProc=0;static std::mutex gTorMx;static bool gTorOn=false;
+static string oneLine(const string&s){string o;for(unsigned char c:s)if(c>=32)o+=(char)c;return o;}
+static wstring qa(const wstring&a){wstring o=L"\"";size_t bs=0;for(wchar_t c:a){if(c==L'\\'){bs++;continue;}if(c==L'"'){o.append(bs*2+1,L'\\');o+=c;}else{o.append(bs,L'\\');o+=c;}bs=0;}o.append(bs*2,L'\\');o+=L'"';return o;}
 static string torCmd(const string&line){
   std::lock_guard<std::mutex>l(gTorMx);if(!gTorOn)return "ERR off";
-  string d=line+"\n";DWORD w=0;if(!WriteFile(gTorIn,d.data(),(DWORD)d.size(),&w,0)){gTorOn=false;return "ERR dead";}
+  string d=line;for(auto&c:d)if(c=='\n'||c=='\r')c=' ';d+="\n";DWORD w=0;if(!WriteFile(gTorIn,d.data(),(DWORD)d.size(),&w,0)){gTorOn=false;return "ERR dead";}
   static string buf;
   for(;;){size_t e=buf.find('\n');if(e!=string::npos){string r=buf.substr(0,e);buf.erase(0,e+1);if(!r.empty()&&r.back()=='\r')r.pop_back();return r;}
     char t[8192];DWORD n=0;if(!ReadFile(gTorOut,t,sizeof t,&n,0)||!n){gTorOn=false;return "ERR dead";}buf.append(t,n);}
@@ -105,8 +107,9 @@ static bool torStart(HANDLE job){
   {long long lm=(long long)gLimit*1048576;std::thread([lm]{torCmd("limit\t"+std::to_string(lm)+"\t0");}).detach();}
   return true;
 }
+static std::atomic<bool> gExiting{false};
 static void torQuit(){
-  if(!gTorOn||!gTorProc)return;DWORD w=0;WriteFile(gTorIn,"quit\n",5,&w,0);WaitForSingleObject(gTorProc,6000);
+  if(!gTorOn||!gTorProc)return;DWORD w=0;WriteFile(gTorIn,"quit\n",5,&w,0);WaitForSingleObject(gTorProc,6000);gTorOn=false;
 }
 static bool startEngine(){
   wchar_t*la=0;SHGetKnownFolderPath(FOLDERID_LocalAppData,0,0,&la);gData=wstring(la)+L"\\Loader";CoTaskMemFree(la);
@@ -134,9 +137,8 @@ static bool startEngine(){
     L"\" --save-session-interval=10 --continue=true --max-connection-per-server=64 --split=64 --min-split-size=1M --uri-selector=adaptive --max-concurrent-downloads=3 --disk-cache=128M --bt-max-peers=100 --bt-request-peer-speed-limit=20M --optimize-concurrent-downloads=true --piece-length=1M --lowest-speed-limit=0 --bt-save-metadata=false --socket-recv-buffer-size=4M --max-tries=20 --retry-wait=3 --connect-timeout=15 --timeout=30 --max-file-not-found=5 --http-accept-gzip=false \"--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36\""
     L" --bt-tracker=udp://tracker.opentrackr.org:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://exodus.desync.com:6969/announce,udp://open.demonii.com:1337/announce,udp://tracker.tiny-vps.com:6969/announce,udp://explodie.org:6969/announce,udp://tracker.moeking.me:6969/announce,udp://opentracker.io:6969/announce --bt-tracker-connect-timeout=10 --bt-tracker-timeout=15 --enable-dht6=true --dht-entry-point6=dht.transmissionbt.com:6881 --enable-dht=true --enable-peer-exchange=true --bt-enable-lpd=true --dht-entry-point=router.bittorrent.com:6881"
     L" \"--dht-file-path="+gData+L"\\dht.dat\" --rpc-max-request-size=32M --follow-torrent=mem"
-    L" --bt-tracker=udp://tracker.opentrackr.org:1337/announce,udp://open.demonii.com:1337/announce,udp://open.stealth.si:80/announce,udp://tracker.torrent.eu.org:451/announce,udp://exodus.desync.com:6969/announce"
     L" --max-overall-download-limit="+std::to_wstring(gLimit)+L"M"
-    L" --check-integrity=false --max-tries=10 --retry-wait=3"
+    L" --check-integrity=false"
     L" --seed-time=0 --bt-save-metadata=false --rpc-save-upload-metadata=false --file-allocation=none --check-certificate=true \"--dir="+gDir+L"\"";
   STARTUPINFOW si={sizeof si};PROCESS_INFORMATION pi;
   if(!CreateProcessW(exe.c_str(),&cmd[0],0,0,FALSE,CREATE_NO_WINDOW|ABOVE_NORMAL_PRIORITY_CLASS,0,0,&si,&pi))return false;noThrottle(pi.hProcess);
@@ -196,7 +198,7 @@ static const wchar_t*tr(const wchar_t*en,const wchar_t*ru){return gRu?ru:en;}
 static std::vector<string>gHeld;static std::recursive_mutex gHeldMx;
 static bool isHeld(const string&id){std::lock_guard<std::recursive_mutex>g(gHeldMx);for(auto&x:gHeld)if(x==id)return true;return false;}
 static void saveHeld(){string t;for(auto&x:gHeld)t+=x+"\n";writeFile(gData+L"\\held.txt",t);}
-static void unhold(const string&id){std::lock_guard<std::recursive_mutex>g(gHeldMx);std::lock_guard<std::mutex>l(gMx);for(size_t k=0;k<gHeld.size();k++)if(gHeld[k]==id){gHeld.erase(gHeld.begin()+k);saveHeld();break;}}
+static void unhold(const string&id){std::lock_guard<std::recursive_mutex>g(gHeldMx);for(size_t k=0;k<gHeld.size();k++)if(gHeld[k]==id){gHeld.erase(gHeld.begin()+k);saveHeld();break;}}
 static std::map<string,string>gNames;
 static void loadNames(){string t=readFile(gData+L"\\names.txt");for(size_t a=0,b;(b=t.find('\n',a))!=string::npos;a=b+1){string l=t.substr(a,b-a);size_t k=l.find('\t');if(k!=string::npos)gNames[l.substr(0,k)]=l.substr(k+1);}}
 static bool keepName(const string&gid,const string&name){
@@ -415,8 +417,9 @@ static void poll(){
         if(i.status=="complete"&&(q==seen.end()?!first:q->second!="complete")){PostMessageW(gWnd,WM_APP+5,0,(LPARAM)new wstring(W(i.name)));scanAsync(i.path,i.name);}
         seen[i.gid]=i.status;}first=false;}
     if(ok)legacy=false;
-    std::vector<Item>tv;if(ok)torAppend(tv);
-    if(ok){{std::lock_guard<std::mutex>l(gMx);gItems.clear();for(auto&i:v){if(gHidden.count(i.gid))continue;auto q=gPend.find(i.gid);
+    static std::vector<Item>kept;if(ok)kept=v;else for(auto&i:kept)i.speed=0;
+    std::vector<Item>tv;torAppend(tv);
+    {{std::lock_guard<std::mutex>l(gMx);gItems.clear();for(auto&i:kept){if(gHidden.count(i.gid))continue;auto q=gPend.find(i.gid);
         if(q!=gPend.end()){if(GetTickCount64()>q->second.second||i.status==q->second.first||i.status=="complete"||i.status=="error")gPend.erase(q);else{i.status=q->second.first;i.speed=0;}}
         gItems.push_back(i);}for(auto&i:tv)gItems.push_back(i);ytAppend(gItems);gItems.erase(std::remove_if(gItems.begin(),gItems.end(),[](const Item&q){return gHidden.count(q.gid)>0;}),gItems.end());applyOrder(gItems);bool anyAct=false;for(auto&i:gItems)if(i.status=="active")anyAct=true;SetThreadExecutionState(ES_CONTINUOUS|(anyAct?ES_SYSTEM_REQUIRED:0));}InvalidateRect(gWnd,0,FALSE);
       {std::vector<Item>cp;{std::lock_guard<std::mutex>l(gMx);cp=gItems;}statsAdd(cp);}
@@ -457,6 +460,11 @@ static void restoreTorrents(){
   FindClose(h);
 }
 static void torAdd(const string&cmd);
+static bool copyText(const wstring&t){
+  if(!OpenClipboard(gWnd))return false;bool ok=false;EmptyClipboard();size_t n=(t.size()+1)*2;
+  if(HGLOBAL g=GlobalAlloc(GMEM_MOVEABLE,n)){if(void*p=GlobalLock(g)){memcpy(p,t.c_str(),n);GlobalUnlock(g);ok=SetClipboardData(CF_UNICODETEXT,g)!=0;}if(!ok)GlobalFree(g);}
+  CloseClipboard();return ok;
+}
 static void addTorrent(const wchar_t*path){
   PostMessageW(gWnd,WM_APP+18,0,0);
   if(gTorOn){torAdd("add_file\t"+U(path)+"\t"+U(gDir));return;}
@@ -474,10 +482,12 @@ static void addTorrent(const wchar_t*path){
 static void torAdd(const string&cmd){
   run([cmd]{string r=torCmd(cmd);
     if(!r.compare(0,3,"DUP"))fail(tr(L"This file is already downloading.",L"Этот файл уже скачивается."));
-    else if(r.compare(0,2,"OK"))fail(tr(L"Failed. Check the link or the file.",L"Не получилось. Проверьте ссылку или файл."));});
+    else if(r.compare(0,2,"OK"))fail(tr(L"Failed. Check the link or the file.",L"Не получилось. Проверьте ссылку или файл."));
+    if(!r.compare(0,2,"OK")||!r.compare(0,3,"DUP")){size_t sp=r.find(' ');if(sp!=string::npos)tombDel(r.substr(sp+1));}});
 }
 static bool gStayPage=false;
-static void addLink(const wstring&s){
+static void addLink(const wstring&in){
+  wstring s;for(wchar_t c:in)if(c>=32)s+=c;
   {string u=U(s);tombDel(u);size_t p=u.find("btih:");if(p!=string::npos&&u.size()>=p+45){string h=u.substr(p+5,40);for(auto&ch:h)ch=(char)tolower(ch);tombDel(h);}}
   if(!gStayPage)PostMessageW(gWnd,WM_APP+18,0,0);
   if(gTorOn&&!_wcsnicmp(s.c_str(),L"magnet:",7)){torAdd("add_magnet\t"+U(s)+"\t"+U(gDir));return;}
@@ -1382,31 +1392,35 @@ static void pruneHome(int cat){
   std::lock_guard<std::mutex>l(gDiscMx);auto dead=[](const wstring&u){if(u.empty())return true;auto q=gImgs.find(u);return q!=gImgs.end()&&!q->second;};
   auto&v=gHome[cat];v.erase(std::remove_if(v.begin(),v.end(),[&](const Card&c){return dead(c.img)&&dead(c.img2);}),v.end());
 }
-struct Pick{int idx=-1,res=0,dub=0;bool ru=false;};
+struct Pick{int idx=-1,res=0,dub=0,tier=0;bool ru=false;};
 static Pick pickBest(const std::vector<TorRes>&v,int kind,bool episode,bool ru,unsigned long long freeB){
   const double G=1073741824.0;double cap=(episode?5:15)*G;Pick best;double bs=-1e18;int small=-1;Pick sp;bool seeded=false;
   for(auto&t:v)if(t.seeds>=5)seeded=true;
-  for(int i=0;i<(int)v.size();i++){auto&t=v[i];wstring l=L" ";for(wchar_t c:t.name){if(c>=0x410&&c<=0x42F)c+=32;else c=towlower(c);l+=(c==L'.'||c==L'_'||c==L'['||c==L']'||c==L'('||c==L')')?L' ':c;}l+=L" ";
+  for(int i=0;i<(int)v.size();i++){auto&t=v[i];wstring l=L" ";for(wchar_t c:t.name){if(c>=0x410&&c<=0x42F)c+=32;else c=towlower(c);l+=(c==L'.'||c==L'_'||c==L'['||c==L']'||c==L'('||c==L')'||c==L'/'||c==L','||c==L'+')?L' ':c;}l+=L" ";
     auto has=[&](std::initializer_list<const wchar_t*>k){for(auto x:k)if(l.find(x)!=wstring::npos)return true;return false;};
-    if(freeB&&(unsigned long long)t.size>freeB)continue;if(t.seeds<1||(seeded&&t.seeds<3))continue;
+    if(freeB&&(unsigned long long)t.size>freeB)continue;if(t.seeds<1)continue;
     bool cyr=false;for(wchar_t c:l)if(c>=0x430&&c<=0x451)cyr=true;
     bool isRu=!has({L"ukr",L"укр"})&&(cyr||has({L" rus ",L" ru ",L"lostfilm",L"hdrezka",L"newstudio",L"baibako"}));
-    Pick p;p.idx=i;p.ru=isRu;double s=0;
+    if(isRu&&has({L"original",L"оригинал",L"субтитр"})&&!has({L"дубл",L"| d",L" dub ",L"mvo",L"многоголос",L"lostfilm",L"hdrezka",L"newstudio",L"baibako",L" rus ",L"| p",L"| l",L"| a",L"лицензия"}))isRu=false;
+    bool other=has({L"ukr",L"укр",L"french",L" ita ",L"italian",L"spanish",L"latino",L"german",L"hindi",L"tamil",L"telugu",L"korsub",L"vostfr",L"truefrench"});
+    bool isEn=!isRu&&!other&&(!cyr||has({L" eng ",L"original",L"оригинал"}));
+    int tier=ru?(isRu?2:isEn?1:0):(isEn?2:(isRu&&has({L" eng "}))?1:0);
+    if(seeded&&t.seeds<3&&tier<2)continue;
+    Pick p;p.idx=i;p.ru=isRu;p.tier=tier;double s=0;
     if(kind==1){
-      if(isRu==ru)s+=2000;if(has({L"fitgirl",L"dodi",L"xatab",L"repack",L"механики"}))s+=1000;if(has({L"crack only",L"update only",L"trainer",L"soundtrack",L"mobile",L"android"}))continue;s+=std::min(t.seeds,999);
+      s+=tier*2000;if(has({L"fitgirl",L"dodi",L"xatab",L"repack",L"механики"}))s+=1000;if(has({L"crack only",L"update only",L"trainer",L"soundtrack",L"mobile",L"android"}))continue;s+=std::min(t.seeds,999);
     }else{
       if(has({L"camrip",L"hdcam",L" cam ",L"telesync",L" ts ",L"hdts",L"telecine",L" 3d ",L"trailer",L"soundtrack",L" sample "}))continue;
       p.res=has({L"2160p",L" 4k "})?4:has({L"1080p",L"1080i"})?3:has({L"720p"})?2:1;
-      if(ru){if(isRu)p.dub=has({L"дубл",L"| d",L" dub ",L"лицензия",L"itunes"})?3:has({L"mvo",L"многоголос",L"lostfilm",L"hdrezka",L"newstudio",L"| p"})?2:1;s+=(isRu?5000:0)+p.dub*15;}
-      else{if(!isRu)s+=5000;if(has({L"french",L" ita ",L"italian",L"spanish",L"latino",L"german",L"hindi",L"tamil",L"telugu",L"korsub",L"vostfr",L"truefrench"}))s-=2500;}
-      s+=p.res*10;if(p.res==4&&!episode&&t.size<7*G)s-=8;
+      if(ru){if(isRu)p.dub=has({L"дубл",L"| d",L" dub ",L"лицензия",L"itunes"})?3:has({L"mvo",L"многоголос",L"lostfilm",L"hdrezka",L"newstudio",L"| p"})?2:1;s+=p.dub*15;}
+      s+=tier*5000+p.res*10;if(p.res==4&&!episode&&t.size<7*G)s-=8;
       if(has({L"bluray",L"blu-ray",L"bdrip",L"brrip"}))s+=3;else if(has({L"web-dl",L"webdl",L" web ",L"webrip"}))s+=2;else if(has({L"hdrip",L"hdtv"}))s-=4;else if(has({L"dvdrip",L"dvd"}))s-=8;
       if(has({L"remux"}))s-=5;s+=std::min(3.0,log10(t.seeds+1.0))+2*std::min((double)t.size,cap)/cap;
-      if((double)t.size>cap){double key=(isRu==ru?0:1e15)+(double)t.size;double old=sp.idx<0?1e30:(v[sp.idx].size+(sp.ru==ru?0:1e15));if(key<old)sp=p;continue;}
+      if((double)t.size>cap){double key=(2-tier)*1e15+(double)t.size;double old=sp.idx<0?1e30:(v[sp.idx].size+(2-sp.tier)*1e15);if(key<old)sp=p;continue;}
     }
     if(s>bs){bs=s;best=p;}
   }
-  if(best.idx<0||(kind!=1&&ru&&!best.ru&&sp.idx>=0&&sp.ru))return sp.idx>=0?sp:best;
+  if(best.idx<0||(kind!=1&&sp.idx>=0&&sp.tier>best.tier))return sp.idx>=0?sp:best;
   return best;
 }
 static int gBest=-1;
@@ -1600,7 +1614,7 @@ static void paint(HDC d,RECT c){
       int nx=m;if(gPinned.count(i.gid)){G::Graphics gp(d);gp.SetSmoothingMode(G::SmoothingModeAntiAlias);float q=P(10)/10.f,px=m+6*q,py=y+P(24);G::Color pc=T(0x161618,0xF2F2F3);G::SolidBrush pbr(pc);G::Pen ppn(pc,1.7f*q);ppn.SetEndCap(G::LineCapRound);
         gp.FillEllipse(&pbr,px-4*q,py-9*q,8*q,8*q);gp.DrawLine(&ppn,px,py-2*q,px,py+8*q);nx=m+P(20);}
       text(d,::W(i.name),{nx,y+P(10),rx-P(10),y+P(38)},fText,FG);
-      int pct=i.total?(int)(i.done*100/i.total):0;
+      int pct=i.total>0?(int)std::max(0ll,std::min(100ll,(long long)(i.done*100/i.total))):0;
       RECT bar={m,y+P(48),w-m,y+P(52)};flat(d,bar,0xE8E8EA,0x29292E,2);
       if(pct){RECT p=bar;p.right=p.left+(LONG)((long long)(bar.right-bar.left)*pct/100);if(err)fill(d,p,2,C(220,70,70),C(220,70,70));else flat(d,p,0x161618,0xF2F2F3,2);}
       wstring st;
@@ -1608,7 +1622,7 @@ static void paint(HDC d,RECT c){
       else if(err)st=tr(L"Error: ",L"Ошибка: ")+::W(i.err);
       else{static std::map<string,std::pair<long long,ULONGLONG>>seen;long long sp=i.speed;ULONGLONG now=GetTickCount64();if(sp)seen[i.gid]={sp,now};else{auto q=seen.find(i.gid);if(i.status=="active"&&q!=seen.end()&&now-q->second.second<6000)sp=q->second.first;}
         st=human(i.done)+tr(L" of ",L" из ")+(i.total?human(i.total):L"?");
-        if(i.total>0)st+=L" · "+std::to_wstring((int)(i.done*100.0/i.total))+L"%";
+        if(i.total>0)st+=L" · "+std::to_wstring(std::max(0,std::min(100,(int)(i.done*100.0/i.total))))+L"%";
         if(!i.note.compare(0,8,"nospace:")){unsigned long long need=0,rm=0;sscanf(i.note.c_str()+8,"%llu:%llu",&need,&rm);st=noSpaceText(need,rm);}
         else if(!i.note.compare(0,4,"chk:"))st=tr(L"Checking files ",L"Проверка файлов ")+::W(i.note.substr(4))+L"%";
         else if(i.status=="paused"&&isHeld(i.gid))st+=tr(L" · starts after the current one",L" · в очереди, начнётся после текущей");
@@ -1702,7 +1716,7 @@ static void paint(HDC d,RECT c){
       text(d,label,{cx,cy,cx+(rr-l)/3-P(8),cy+P(20)},fSmall,DIM);text(d,value,{cx,cy+P(20),cx+(rr-l)/3-P(8),cy+P(44)},fText,FG);};
     bool torrent=!info["bittorrent"].o.empty();
     cell(0,0,tr(L"Size",L"Размер"),total?human(total):wstring(L"—"));
-    cell(1,0,tr(L"Downloaded",L"Скачано"),human(done)+(total?L" · "+std::to_wstring(done*100/total)+L"%":L""));
+    cell(1,0,tr(L"Downloaded",L"Скачано"),human(done)+(total?L" · "+std::to_wstring(std::min(100ll,(long long)(done*100/total)))+L"%":L""));
     cell(2,0,tr(L"Speed",L"Скорость"),human(num("downloadSpeed"))+tr(L"/s",L"/с"));
     cell(0,1,tr(L"Seeds",L"Сиды"),torrent?std::to_wstring(num("numSeeders")):wstring(L"—"));
     cell(1,1,torrent?tr(L"Peers",L"Пиры"):tr(L"Connections",L"Соединения"),std::to_wstring(num("connections")));
@@ -1742,7 +1756,7 @@ static void paint(HDC d,RECT c){
     for(int r=gInfoScroll/rowH;r<(int)rows.size();r++){
       auto&R=rows[r];int fy=listTop+r*rowH-gInfoScroll;if(fy>=listBottom)break;
       int k=R.fi,ind=R.depth*P(22);
-      wstring right=human(R.len)+(R.len?L" · "+std::to_wstring(R.got*100/R.len)+L"%":L"");
+      wstring right=human(R.len)+(R.len?L" · "+std::to_wstring(std::min(100ll,(long long)(R.got*100/R.len)))+L"%":L"");
       int cx=l+ind+P(28),tx=cx;bool vis=fy>=listTop-rowH+P(8)&&fy<listBottom;
       auto clipR=[&](RECT q){if(q.top<listTop)q.top=listTop;if(q.bottom>listBottom)q.bottom=listBottom;return q;};
       bool allOn=R.off==0,mixed=R.on>0&&R.off>0,anyOn=R.on>0;
@@ -1761,7 +1775,7 @@ static void paint(HDC d,RECT c){
         text(d,::W(p),{tx,fy+P(4),rr-(vid?P(190):P(150)),fy+P(30)},fSmall,R.off?DIM:FG);}
       text(d,right,{rr-P(144),fy+P(4),rr,fy+P(30)},fSmall,DIM,DT_RIGHT);
       G::Color track=T(0xEAEAED,0x2E2E33),on=T(0x161618,0xF2F2F3);fill(d,{l+ind,fy+P(33),rr,fy+P(35)},1,track,track);
-      if(R.len&&R.got)fill(d,{l+ind,fy+P(33),l+ind+(int)((double)R.got/R.len*(rr-l-ind)),fy+P(35)},1,on,on);
+      if(R.len&&R.got)fill(d,{l+ind,fy+P(33),l+ind+(int)(std::min(1.0,(double)R.got/R.len)*(rr-l-ind)),fy+P(35)},1,on,on);
     }
     RestoreDC(d,saved);
   }
@@ -1974,8 +1988,11 @@ static void slide(bool on,int top){
 }
 static void toggleNotify(){gNotify=!gNotify;savePrefs();slide(gNotify,setMid(3,22));}
 static wstring winPath(const string&u){wstring x=W(u);for(auto&c:x)if(c==L'/')c=L'\\';return x;}
+static wstring fullPath(const wstring&p){std::vector<wchar_t>b(32768);DWORD n=GetFullPathNameW(p.c_str(),(DWORD)b.size(),b.data(),0);if(!n||n>=b.size())return L"";wstring r(b.data(),n);while(r.size()>3&&r.back()==L'\\')r.pop_back();return r;}
 static bool insideDir(const wstring&root,const wstring&p){
-  return p.size()>root.size()+1&&!_wcsnicmp(p.c_str(),root.c_str(),root.size())&&p[root.size()]==L'\\'&&p.find(L"\\..\\")==wstring::npos&&(p.size()<3||p.compare(p.size()-3,3,L"\\..")!=0);
+  if(p.size()<=root.size()+1||_wcsnicmp(p.c_str(),root.c_str(),root.size())||p[root.size()]!=L'\\')return false;
+  for(size_t k=p.find(L'\\',root.size()+1);k!=wstring::npos;k=p.find(L'\\',k+1)){DWORD a=GetFileAttributesW(p.substr(0,k).c_str());if(a!=INVALID_FILE_ATTRIBUTES&&(a&FILE_ATTRIBUTE_REPARSE_POINT))return false;}
+  return true;
 }
 static void wipe(const wstring&path){
   DWORD a=GetFileAttributesW(path.c_str());if(a==INVALID_FILE_ATTRIBUTES)return;
@@ -1988,11 +2005,12 @@ static void wipe(const wstring&path){
   }else{SetFileAttributesW(path.c_str(),FILE_ATTRIBUTE_NORMAL);DeleteFileW(path.c_str());}
 }
 static void eraseDownload(const std::vector<string>&files,const string&dirU,const string&name){
-  wstring root=winPath(dirU);while(root.size()>3&&root.back()==L'\\')root.pop_back();
+  wstring root=fullPath(winPath(dirU));
   if(root.size()<4)return;
   std::vector<wstring>targets;
   if(!name.empty()&&name!="."&&name!=".."&&name.find('/')==string::npos&&name.find('\\')==string::npos)targets.push_back(root+L"\\"+W(name));
   for(auto&u:files)targets.push_back(winPath(u));
+  for(auto&t:targets)t=fullPath(t);
   std::vector<wstring>all;
   for(auto&t:targets)if(insideDir(root,t)){all.push_back(t);all.push_back(t+L".aria2");}
   bool failed=false;
@@ -2037,7 +2055,7 @@ static void commitDelete(){
       if(withFiles){string t=torCmd("info\t"+id);if(!t.empty()&&t[0]=='{'){const char*p=t.c_str();J st=parse(p);dr=st["dir"].s;name=st["bittorrent"]["info"]["name"].s;
           for(auto&f:st["files"].a)if(!f["path"].s.empty())fl.push_back(f["path"].s);}}
       tombAdd(id);torCmd("remove\t"+id+"\t"+(withFiles?"1":"0"));
-      if(withFiles){Sleep(800);eraseDownload(fl,dr,name);}});return;}
+      if(withFiles){if(gExiting)torQuit();else Sleep(800);eraseDownload(fl,dr,name);}});return;}
   run([id,files,dir,withFiles]{
     J r;std::vector<string>fl=files;string dr=dir,name;
     J st;if(rpc("tellStatus",Q(id)+",[\"files\",\"dir\",\"bittorrent\"]",st)){
@@ -2099,7 +2117,7 @@ struct PlayCb:IMFPMediaPlayerCallback{
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID r,void**o)override{if(r==IID_IUnknown||r==__uuidof(IMFPMediaPlayerCallback)){*o=this;return S_OK;}*o=0;return E_NOINTERFACE;}
   void STDMETHODCALLTYPE OnMediaPlayerEvent(MFP_EVENT_HEADER*h)override{
     if(!gMP||!gPlayerOn)return;
-    if(FAILED(h->hrEvent)){playerFail();return;}
+    if(FAILED(h->hrEvent)){PostMessageW(gWnd,WM_APP+40,(WPARAM)gMP,0);return;}
     switch(h->eEventType){
       case MFP_EVENT_TYPE_MEDIAITEM_SET:{PROPVARIANT v;PropVariantInit(&v);if(SUCCEEDED(gMP->GetDuration(MFP_POSITIONTYPE_100NS,&v))&&v.vt==VT_UI8)gDurMs=(long long)(v.uhVal.QuadPart/10000);PropVariantClear(&v);gMP->SetVolume(gVol);gMP->SetRate(gRate);gMP->UpdateVideo();break;}
       case MFP_EVENT_TYPE_PLAYBACK_ENDED:{PostMessageW(gWnd,WM_APP+20,0,0);PROPVARIANT p;PropVariantInit(&p);p.vt=VT_I8;p.hVal.QuadPart=0;gMP->SetPosition(MFP_POSITIONTYPE_100NS,&p);gMP->Pause();gPaused=true;gPosMs=0;break;}
@@ -2159,7 +2177,7 @@ static void watchLive(const string&id,int k,const string&path){
         string r=torCmd("ready\t"+id+"\t"+std::to_string(k));int have=0,need=0;bool known=sscanf(r.c_str(),"OK %d %d",&have,&need)==2&&need>0;
         bool there=GetFileAttributesW(w.c_str())!=INVALID_FILE_ATTRIBUTES;
         if(there&&((known&&have>=need)||(!known&&n>10))){PostMessageW(gWnd,WM_APP+32,0,(LPARAM)new wstring(w));return;}
-        int pct=known?have*100/need:0;if(pct!=last&&n%2==0){last=pct;PostMessageW(gWnd,WM_APP+10,0,(LPARAM)new wstring(wstring(tr(L"Buffering… ",L"Буферизация… "))+std::to_wstring(pct)+L"%"));}
+        int pct=known?std::min(100,have*100/need):0;if(pct!=last&&n%2==0){last=pct;PostMessageW(gWnd,WM_APP+10,0,(LPARAM)new wstring(wstring(tr(L"Buffering… ",L"Буферизация… "))+std::to_wstring(pct)+L"%"));}
         Sleep(500);}
       if(gRun&&gen==gWatchGen)fail(tr(L"Download is too slow to watch right now.",L"Скорость слишком низкая, смотреть пока нельзя."));}).detach();});
 }
@@ -2217,12 +2235,14 @@ static bool ytReady(){
   if(GetFileAttributesW(ytExe().c_str())==INVALID_FILE_ATTRIBUTES)return false;
   wstring fd=gData+L"\\ffmpeg";
   if(GetFileAttributesW((fd+L"\\ffmpeg.exe").c_str())==INVALID_FILE_ATTRIBUTES){
-    CreateDirectoryW(fd.c_str(),0);wstring z=gData+L"\\ffmpeg.zip";
+    wstring z=gData+L"\\ffmpeg.zip",tmp=fd+L".tmp";
     if(fetchFile(L"https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl-shared.zip",z)){
       wchar_t sys[MAX_PATH];GetSystemDirectoryW(sys,MAX_PATH);
-      wstring cmd=wstring(L"\"")+sys+L"\\tar.exe\" -xf \""+z+L"\" -C \""+fd+L"\" --strip-components=2 \"*/bin/*\"";
-      HANDLE pr=0,jb=0,rd=0;if(spawnProc(cmd,pr,jb,rd)){string o;readAll(pr,jb,rd,300000,o);CloseHandle(rd);CloseHandle(pr);if(jb)CloseHandle(jb);}
-      DeleteFileW(z.c_str());}
+      wipe(tmp);CreateDirectoryW(tmp.c_str(),0);
+      wstring cmd=wstring(L"\"")+sys+L"\\tar.exe\" -xf "+qa(z)+L" -C "+qa(tmp)+L" --strip-components=2 \"*/bin/*\"";
+      HANDLE pr=0,jb=0,rd=0;DWORD code=1;if(spawnProc(cmd,pr,jb,rd)){string o;readAll(pr,jb,rd,300000,o);GetExitCodeProcess(pr,&code);CloseHandle(rd);CloseHandle(pr);if(jb)CloseHandle(jb);}
+      if(code==0&&GetFileAttributesW((tmp+L"\\ffmpeg.exe").c_str())!=INVALID_FILE_ATTRIBUTES){wipe(fd);MoveFileW(tmp.c_str(),fd.c_str());}
+      wipe(tmp);DeleteFileW(z.c_str());}
   }
   return GetFileAttributesW((fd+L"\\ffmpeg.exe").c_str())!=INVALID_FILE_ATTRIBUTES;
 }
@@ -2245,7 +2265,7 @@ static void scanAsync(const string&path,const string&name){
     wstring exe=defenderExe();if(exe.empty())return;
     wstring p=W(path);for(auto&c:p)if(c==L'/')c=L'\\';
     if(GetFileAttributesW(p.c_str())==INVALID_FILE_ATTRIBUTES)return;
-    HANDLE pr=0,jb=0,rd=0;if(!spawnProc(L"\""+exe+L"\" -Scan -ScanType 3 -File \""+p+L"\" -DisableRemediation",pr,jb,rd))return;
+    HANDLE pr=0,jb=0,rd=0;if(!spawnProc(L"\""+exe+L"\" -Scan -ScanType 3 -File "+qa(p)+L" -DisableRemediation",pr,jb,rd))return;
     string o;readAll(pr,jb,rd,900000,o);DWORD code=0;GetExitCodeProcess(pr,&code);CloseHandle(rd);CloseHandle(pr);if(jb)CloseHandle(jb);
     if(code==2)fail(tr(L"Windows Defender found a threat in \"",L"Защитник Windows нашёл угрозу в «")+W(name)+tr(L"\". Do not open it.",L"». Не открывайте файл."));
   }).detach();
@@ -2253,7 +2273,7 @@ static void scanAsync(const string&path,const string&name){
 static YtJob*ytFind(const string&id){for(auto&j:gYt)if(j.id==id)return &j;return 0;}
 static void ytSave(){
   string t;{std::lock_guard<std::mutex>l(gYtMx);for(auto&j:gYt){if(j.status=="complete")continue;
-    t+=j.id+"\t"+j.base+"\t"+U(j.dir)+"\t"+j.title+"\t"+j.fmt+"\t"+(j.audio?"1":"0")+"\t"+std::to_string(j.expected)+"\t"+j.url+"\t"+(j.list?"1":"0")+"\t"+std::to_string(j.n)+"\n";}}
+    t+=j.id+"\t"+oneLine(j.base)+"\t"+oneLine(U(j.dir))+"\t"+oneLine(j.title)+"\t"+oneLine(j.fmt)+"\t"+(j.audio?"1":"0")+"\t"+std::to_string(j.expected)+"\t"+oneLine(j.url)+"\t"+(j.list?"1":"0")+"\t"+std::to_string(j.n)+"\n";}}
   writeFile(gData+L"\\yt.txt",t);
 }
 static void ytLoad(){
@@ -2288,10 +2308,10 @@ static void ytRun(string id,int gen){
   wstring cmd=ytCommon()+(j.list?L" --yes-playlist -i":L" --no-playlist")+L" --newline --no-mtime --continue --windows-filenames --concurrent-fragments 8 --retries 10 --fragment-retries 10"
     L" --progress-template \"download:PRG|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s\"";
   if(gLimit>0)cmd+=L" --limit-rate "+std::to_wstring(gLimit)+L"M";
-  if(j.audio)cmd+=L" -f \""+W(j.fmt)+L"\" -x --audio-format m4a";
-  else{cmd+=L" -f \""+W(j.fmt)+L"\" --merge-output-format mp4";if(gSubs)cmd+=L" --write-subs --sub-langs \"ru.*,en.*\" --embed-subs";}
-  if(j.list)cmd+=L" -P \""+j.dir+L"\" -o \""+W(j.base)+L"/%(playlist_index)s - %(title).120s [%(id)s].%(ext)s\" -- \""+W(j.url)+L"\"";
-  else cmd+=L" -P \""+j.dir+L"\" -o \""+W(j.base)+L".%(ext)s\" -- \""+W(j.url)+L"\"";
+  if(j.audio)cmd+=L" -f "+qa(W(j.fmt))+L" -x --audio-format m4a";
+  else{cmd+=L" -f "+qa(W(j.fmt))+L" --merge-output-format mp4";if(gSubs)cmd+=L" --write-subs --sub-langs \"ru.*,en.*\" --embed-subs";}
+  if(j.list)cmd+=L" -P "+qa(j.dir)+L" -o "+qa(W(j.base)+L"/%(playlist_index)s - %(title).120s [%(id)s].%(ext)s")+L" -- "+qa(W(j.url));
+  else cmd+=L" -P "+qa(j.dir)+L" -o "+qa(W(j.base)+L".%(ext)s")+L" -- "+qa(W(j.url));
   HANDLE proc=0,job=0,rd=0;
   if(!spawnProc(cmd,proc,job,rd)){setErr(tr(L"Could not start the video module.",L"Не удалось запустить модуль видео."));return;}
   {std::lock_guard<std::mutex>l(gYtMx);YtJob*p=ytFind(id);
@@ -2329,8 +2349,8 @@ static void ytRun(string id,int gen){
   {std::lock_guard<std::mutex>l(gYtMx);YtJob*p=ytFind(id);
     if(p&&p->gen==gen){p->proc=0;p->job=0;p->speed=0;p->note="";
       if(!p->stopping){
-        if(code==0||(p->list&&p->idx>0)){p->status="complete";if(p->total<p->done)p->total=p->done;p->done=p->total;done=true;title=W(p->title);}
-        else{p->status="error";p->err=errline.empty()?"Exit code "+std::to_string(code):errline;}}}}
+        if(code==0){p->status="complete";if(p->total<p->done)p->total=p->done;p->done=p->total;done=true;title=W(p->title);}
+        else{p->status="error";p->err=errline.empty()?"Exit code "+std::to_string(code):errline;if(p->list&&p->idx>0)p->err=U(tr(L"Not all videos downloaded",L"Скачались не все видео"))+": "+p->err;}}}}
   CloseHandle(proc);if(job)CloseHandle(job);
   if(done){PostMessageW(gWnd,WM_APP+5,0,(LPARAM)new wstring(title));scanAsync(U(j.dir)+"/"+j.base+(j.list?"":j.audio?".m4a":".mp4"),U(title));}
   ytSave();
@@ -2369,7 +2389,7 @@ static void ytProbe(string url,int token){
   if(!ytReady()){done([]{gYtErr=tr(L"Video module not found. Reinstall the app.",L"Не найден модуль видео. Переустановите программу.");});return;}
   HANDLE proc=0,job=0,rd=0;
   bool pl=isPlaylistUrl(url);
-  if(!spawnProc(ytCommon()+(pl?L" --yes-playlist --flat-playlist -J -- \"":L" --no-playlist -J -- \"")+W(url)+L"\"",proc,job,rd)){done([]{gYtErr=tr(L"Could not start the video module.",L"Не удалось запустить модуль видео.");});return;}
+  if(!spawnProc(ytCommon()+(pl?L" --yes-playlist --flat-playlist -J -- ":L" --no-playlist -J -- ")+qa(W(url)),proc,job,rd)){done([]{gYtErr=tr(L"Could not start the video module.",L"Не удалось запустить модуль видео.");});return;}
   string out;readAll(proc,job,rd,70000,out);
   CloseHandle(rd);CloseHandle(proc);if(job)CloseHandle(job);
   string json,errtxt;
@@ -2482,7 +2502,7 @@ static void convertMedia(const string&path,bool audio){
     wstring in=W(path);for(auto&c:in)if(c==L'/')c=L'\\';size_t dot=in.find_last_of(L'.');wstring base=dot==wstring::npos?in:in.substr(0,dot);
     wstring out=base+(audio?L" (mp3).mp3":L" (small).mp4");
     PostMessageW(gWnd,WM_APP+10,0,(LPARAM)new wstring(audio?tr(L"Converting to MP3…",L"Конвертирую в MP3…"):tr(L"Compressing video…",L"Сжимаю видео…")));
-    wstring cmd=L"\""+gData+L"\\ffmpeg\\ffmpeg.exe\" -y -hide_banner -loglevel error -i \""+in+L"\" "+(audio?L"-vn -c:a libmp3lame -q:a 2":L"-c:v h264_mf -b:v 2500k -c:a aac -b:a 128k")+L" \""+out+L"\"";
+    wstring cmd=L"\""+gData+L"\\ffmpeg\\ffmpeg.exe\" -y -hide_banner -loglevel error -i "+qa(in)+L" "+(audio?L"-vn -c:a libmp3lame -q:a 2":L"-c:v h264_mf -b:v 2500k -c:a aac -b:a 128k")+L" "+qa(out);
     HANDLE pr=0,jb=0,rd=0;if(!spawnProc(cmd,pr,jb,rd)){fail(tr(L"Could not start the converter.",L"Не удалось запустить конвертер."));return;}
     string o;readAll(pr,jb,rd,3600000,o);DWORD code=1;GetExitCodeProcess(pr,&code);CloseHandle(rd);CloseHandle(pr);if(jb)CloseHandle(jb);
     if(code==0&&GetFileAttributesW(out.c_str())!=INVALID_FILE_ATTRIBUTES)PostMessageW(gWnd,WM_APP+10,0,(LPARAM)new wstring(tr(L"Done: ",L"Готово: ")+out.substr(out.find_last_of(L'\\')+1)));
@@ -2587,8 +2607,7 @@ static void click(POINT p){
       case 61:{string id=b.gid,nm;{std::lock_guard<std::mutex>l(gMx);for(auto&i:gItems)if(i.gid==id)nm=i.name;}
         string enc;for(unsigned char ch:nm){if(isalnum(ch)||ch=='-'||ch=='_'||ch=='.')enc+=(char)ch;else{char t[8];snprintf(t,8,"%%%02X",ch);enc+=t;}}
         wstring mg=L"magnet:?xt=urn:btih:"+W(id)+L"&dn="+W(enc);
-        if(OpenClipboard(gWnd)){EmptyClipboard();HGLOBAL g=GlobalAlloc(GMEM_MOVEABLE,(mg.size()+1)*2);if(g){memcpy(GlobalLock(g),mg.c_str(),(mg.size()+1)*2);GlobalUnlock(g);SetClipboardData(CF_UNICODETEXT,g);}CloseClipboard();
-          gClipDone=mg;msg(tr(L"Magnet link copied",L"Magnet-ссылка скопирована"));gToastOk=true;}break;}
+        if(copyText(mg)){gClipDone=mg;msg(tr(L"Magnet link copied",L"Magnet-ссылка скопирована"));gToastOk=true;}break;}
       case 62:{string id=b.gid;fadeLayer([id]{std::string t;{std::lock_guard<std::mutex>l(gMx);if(gPinned.count(id))gPinned.erase(id);else gPinned.insert(id);applyOrder(gItems);for(auto&x:gPinned)t+=x+"\n";}writeFile(gData+L"\\pinned.txt",t);});break;}
       case 43:{if(gOpen.count(b.gid))gOpen.erase(b.gid);else gOpen.insert(b.gid);break;}
       case 44:{string id=gInfoId,key=b.gid+"/";bool on=false;std::vector<int>ks;
@@ -2602,15 +2621,14 @@ static void click(POINT p){
         if(path.empty())break;msg(tr(L"Extracting…",L"Распаковка…"));gToastOk=true;
         run([path]{wstring a=W(path);for(auto&c:a)if(c==L'/')c=L'\\';size_t dot=a.find_last_of(L'.');wstring dest=a.substr(0,dot);
           CreateDirectoryW(dest.c_str(),0);wchar_t sys[MAX_PATH];GetSystemDirectoryW(sys,MAX_PATH);
-          HANDLE pr=0,jb=0,rd=0;wstring cmd=wstring(L"\"")+sys+L"\\tar.exe\" -xf \""+a+L"\" -C \""+dest+L"\"";
+          HANDLE pr=0,jb=0,rd=0;wstring cmd=wstring(L"\"")+sys+L"\\tar.exe\" -xf "+qa(a)+L" -C "+qa(dest);
           if(!spawnProc(cmd,pr,jb,rd)){fail(tr(L"Could not start extraction.",L"Не удалось начать распаковку."));return;}
           string o;readAll(pr,jb,rd,1800000,o);DWORD code=1;GetExitCodeProcess(pr,&code);CloseHandle(rd);CloseHandle(pr);if(jb)CloseHandle(jb);
           if(code==0)PostMessageW(gWnd,WM_APP+10,0,(LPARAM)new wstring(tr(L"Extracted to: ",L"Распаковано в: ")+dest));
           else fail(tr(L"Could not extract this archive. Try 7-Zip.",L"Не удалось распаковать архив. Попробуйте 7-Zip."));});break;}
       case 40:{string id=gInfoId;string nm=U(gInfoName);string enc;for(unsigned char ch:nm){if(isalnum(ch)||ch=='-'||ch=='_'||ch=='.')enc+=(char)ch;else{char t[8];snprintf(t,8,"%%%02X",ch);enc+=t;}}
         wstring m=L"magnet:?xt=urn:btih:"+W(id)+L"&dn="+W(enc);
-        if(OpenClipboard(gWnd)){EmptyClipboard();HGLOBAL g=GlobalAlloc(GMEM_MOVEABLE,(m.size()+1)*2);if(g){memcpy(GlobalLock(g),m.c_str(),(m.size()+1)*2);GlobalUnlock(g);SetClipboardData(CF_UNICODETEXT,g);}CloseClipboard();
-          gClipDone=m;msg(tr(L"Magnet link copied",L"Magnet-ссылка скопирована"));gToastOk=true;}break;}
+        if(copyText(m)){gClipDone=m;msg(tr(L"Magnet link copied",L"Magnet-ссылка скопирована"));gToastOk=true;}break;}
       case 41:{int k=atoi(b.gid.c_str());string id=gInfoId,path;
         {std::lock_guard<std::mutex>l(gInfoMx);auto&fa=gInfo.o["files"].a;if(k>=0&&k<(int)fa.size())path=fa[k]["path"].s;}
         if(path.empty())break;watchLive(id,k,path);break;}
@@ -2865,6 +2883,7 @@ static LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
       if(gPage!=1&&gInfoId.empty()&&gYtUrl.empty()&&gAsk.empty()&&!gPanel&&!gPlayerOn){if(fabs(gDiscPosD-gDiscScroll)>2)gDiscPosD=gDiscScroll;gDiscTarget-=GET_WHEEL_DELTA_WPARAM(w)/1.5;if(gDiscTarget<0)gDiscTarget=0;if(gDiscTarget>gDiscMax)gDiscTarget=gDiscMax;runScroll();return 0;}
       if(!gInfoId.empty()){if(fabs(gInfoPosD-gInfoScroll)>2)gInfoPosD=gInfoScroll;gInfoTarget-=GET_WHEEL_DELTA_WPARAM(w)/1.5;if(gInfoTarget<0)gInfoTarget=0;if(gInfoTarget>gInfoMax)gInfoTarget=gInfoMax;runScroll();return 0;}gScroll-=GET_WHEEL_DELTA_WPARAM(w)/2;InvalidateRect(h,0,FALSE);return 0;
     case WM_DROPFILES:{HDROP dr=(HDROP)w;UINT n=DragQueryFileW(dr,0xFFFFFFFF,0,0);for(UINT i=0;i<n;i++){wchar_t f[MAX_PATH];if(DragQueryFileW(dr,i,f,MAX_PATH)){wstring s=f;if(s.size()>8&&!_wcsicmp(s.c_str()+s.size()-8,L".torrent"))addTorrent(f);}}DragFinish(dr);return 0;}
+    case WM_APP+40:if(gPlayerOn&&gMP&&(WPARAM)gMP==w)playerFail();return 0;
     case WM_DESTROY:prefsSave();tray(NIM_DELETE);PostQuitMessage(0);return 0;
   }
   return DefWindowProcW(h,m,w,l);
@@ -2876,8 +2895,8 @@ int WINAPI wWinMain(HINSTANCE hi,HINSTANCE,PWSTR,int show){
     HANDLE in=GetStdHandle(STD_INPUT_HANDLE),out=GetStdHandle(STD_OUTPUT_HANDLE);
     for(;;){DWORD n=0,len=0;if(!ReadFile(in,&len,4,&n,0)||n!=4||len==0||len>1000000)break;string buf(len,0);DWORD got=0;while(got<len){if(!ReadFile(in,&buf[got],len-got,&n,0)||!n)break;got+=n;}if(got<len)break;
       string url;size_t p=buf.find("\"url\"");if(p!=string::npos){p=buf.find('"',buf.find(':',p)+1);if(p!=string::npos){for(p++;p<buf.size()&&buf[p]!='"';p++){if(buf[p]=='\\'&&p+1<buf.size()){p++;if(buf[p]=='u'&&p+4<buf.size()){int cp=(int)strtol(buf.substr(p+1,4).c_str(),0,16);if(cp<128)url+=(char)cp;p+=4;}else if(buf[p]=='n'||buf[p]=='r'||buf[p]=='t'){}else url+=buf[p];}else url+=buf[p];}}}
-      bool ok=false;if(!url.empty()){if(buf.find("\"video\":true")!=string::npos)url="vt-video:"+url;wstring w=W(url);if(HWND o=FindWindowW(L"LoaderWnd",0)){COPYDATASTRUCT c={1,(DWORD)((w.size()+1)*2),(void*)w.c_str()};SendMessageTimeoutW(o,WM_COPYDATA,0,(LPARAM)&c,SMTO_ABORTIFHUNG,5000,0);ok=true;}
-        else{wchar_t me[MAX_PATH];GetModuleFileNameW(0,me,MAX_PATH);wstring cl=L"\""+wstring(me)+L"\" \""+w+L"\"";STARTUPINFOW si={sizeof si};PROCESS_INFORMATION pi;if(CreateProcessW(me,&cl[0],0,0,FALSE,0,0,0,&si,&pi)){CloseHandle(pi.hThread);CloseHandle(pi.hProcess);ok=true;}}}
+      bool ok=false;url=oneLine(url);if(!url.empty()){if(buf.find("\"video\":true")!=string::npos)url="vt-video:"+url;wstring w=W(url);if(HWND o=FindWindowW(L"LoaderWnd",0)){COPYDATASTRUCT c={1,(DWORD)((w.size()+1)*2),(void*)w.c_str()};SendMessageTimeoutW(o,WM_COPYDATA,0,(LPARAM)&c,SMTO_ABORTIFHUNG,5000,0);ok=true;}
+        else{wchar_t me[MAX_PATH];GetModuleFileNameW(0,me,MAX_PATH);wstring cl=qa(me)+L" "+qa(w);STARTUPINFOW si={sizeof si};PROCESS_INFORMATION pi;if(CreateProcessW(me,&cl[0],0,0,FALSE,0,0,0,&si,&pi)){CloseHandle(pi.hThread);CloseHandle(pi.hProcess);ok=true;}}}
       const char*r=ok?"{\"ok\":true}":"{\"ok\":false}";DWORD rl=(DWORD)strlen(r),w2=0;WriteFile(out,&rl,4,&w2,0);WriteFile(out,r,rl,&w2,0);}
     return 0;}
   if(arg==L"--prefetch"){wchar_t*la=0;SHGetKnownFolderPath(FOLDERID_LocalAppData,0,0,&la);gData=wstring(la)+L"\\Loader";CoTaskMemFree(la);CreateDirectoryW(gData.c_str(),0);ytReady();return 0;}
@@ -2885,7 +2904,12 @@ int WINAPI wWinMain(HINSTANCE hi,HINSTANCE,PWSTR,int show){
   for(int tries=0;GetLastError()==ERROR_ALREADY_EXISTS&&!FindWindowW(L"LoaderWnd",0)&&tries<80;tries++){CloseHandle(mx_);Sleep(250);mx_=CreateMutexW(0,TRUE,L"LoaderSingleInstance");}
   if(GetLastError()==ERROR_ALREADY_EXISTS){if(HWND o=FindWindowW(L"LoaderWnd",0)){AllowSetForegroundWindow(ASFW_ANY);if(arg.empty())PostMessageW(o,WM_APP+2,0,0);
       else{COPYDATASTRUCT c={1,(DWORD)((arg.size()+1)*2),(void*)arg.c_str()};SendMessageTimeoutW(o,WM_COPYDATA,0,(LPARAM)&c,SMTO_ABORTIFHUNG,5000,0);}}return 0;}
-  {HANDLE sn=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);if(sn!=INVALID_HANDLE_VALUE){PROCESSENTRY32W pe={sizeof pe};if(Process32FirstW(sn,&pe))do{if(!_wcsicmp(pe.szExeFile,L"vtd.exe")||!_wcsicmp(pe.szExeFile,L"aria2c_old.exe")||!_wcsicmp(pe.szExeFile,L"aria2c.exe")){HANDLE ph=OpenProcess(PROCESS_TERMINATE,FALSE,pe.th32ProcessID);if(ph){TerminateProcess(ph,0);CloseHandle(ph);}}}while(Process32NextW(sn,&pe));CloseHandle(sn);}Sleep(150);}
+  {wchar_t me[MAX_PATH];GetModuleFileNameW(0,me,MAX_PATH);wstring app=me;app=app.substr(0,app.find_last_of(L'\\')+1);
+  wchar_t*la=0;SHGetKnownFolderPath(FOLDERID_LocalAppData,0,0,&la);wstring data=wstring(la)+L"\\Loader\\";CoTaskMemFree(la);
+  const wstring ours[]={app+L"vtd.exe",app+L"aria2c.exe",app+L"aria2c_old.exe",data+L"aria2c.exe"};
+  HANDLE sn=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);if(sn!=INVALID_HANDLE_VALUE){PROCESSENTRY32W pe={sizeof pe};if(Process32FirstW(sn,&pe))do{if(!_wcsicmp(pe.szExeFile,L"vtd.exe")||!_wcsicmp(pe.szExeFile,L"aria2c_old.exe")||!_wcsicmp(pe.szExeFile,L"aria2c.exe")){
+    HANDLE ph=OpenProcess(PROCESS_TERMINATE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pe.th32ProcessID);if(ph){wchar_t path[1024];DWORD len=1024;
+      if(QueryFullProcessImageNameW(ph,0,path,&len))for(auto&o:ours)if(!_wcsicmp(path,o.c_str())){TerminateProcess(ph,0);break;}CloseHandle(ph);}}}while(Process32NextW(sn,&pe));CloseHandle(sn);}Sleep(150);}
   OleInitialize(0);
   SetEnvironmentVariableW(L"PYTHONUTF8",L"1");SetEnvironmentVariableW(L"PYTHONIOENCODING",L"utf-8");
   HDC sd=GetDC(0);gDpi=GetDeviceCaps(sd,LOGPIXELSX)/96.f;S=gDpi*1.13f;ReleaseDC(0,sd);
@@ -2920,7 +2944,7 @@ int WINAPI wWinMain(HINSTANCE hi,HINSTANCE,PWSTR,int show){
       if(event.wParam=='V'&&event.hwnd!=gEdit){SetFocus(gEdit);SendMessageW(gEdit,WM_PASTE,0,0);continue;}
       if(event.wParam=='A'&&event.hwnd==gEdit){SendMessageW(gEdit,EM_SETSEL,0,-1);continue;}}
     TranslateMessage(&event);DispatchMessageW(&event);}
-  commitDelete();gRun=false;t.join();{std::lock_guard<std::mutex>l(gJobMx);gQuit=true;}gJobCv.notify_one();jobs.join();
+  gExiting=true;commitDelete();gRun=false;t.join();{std::lock_guard<std::mutex>l(gJobMx);gQuit=true;}gJobCv.notify_one();jobs.join();
   torQuit();J r;rpc("saveSession","",r);rpc("forceShutdown","",r);
   if(WaitForSingleObject(gProc,5000)!=WAIT_OBJECT_0)TerminateProcess(gProc,0);
   for(auto&f:gCtl)hideFile(f);

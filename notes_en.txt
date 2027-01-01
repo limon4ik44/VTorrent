@@ -1,4 +1,1 @@
-Download button: picks the best option itself (can be turned off in settings)
-Watch while downloading
-Direct links use 64 connections
 Bug fixes
